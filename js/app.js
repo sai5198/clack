@@ -26,7 +26,8 @@
     searchQuery: '',
     toolsOpen: false,
     keyEls: {},
-    passcodes: {}
+    calView: null,
+    reading: null
   };
 
   /* Hooks and registries that later features use. */
@@ -118,7 +119,12 @@
     $('titleInput').value = d.title || '';
     const ta = $('editor');
     ta.placeholder = L.PLACEHOLDERS[d.mode] || '';
-    if (d.locked) {
+    ta.readOnly = false;
+    if (d.locked && state.reading && state.reading.id === d.id) {
+      ta.disabled = false;
+      ta.readOnly = true;
+      ta.value = state.reading.text;
+    } else if (d.locked) {
       ta.value = '';
       ta.disabled = true;
       ta.placeholder = 'Locked entry. Use Tools → Unlock.';
@@ -379,10 +385,36 @@
     clearTimeout(state.saveTimer);
     state.saveTimer = null;
     if (!state.dirty) return;
+    /* Another tab may have saved since we last looked. */
+    takeStoredDrafts();
     const ok = Store.saveDrafts(state.drafts);
     state.dirty = false;
     updateSavedLabel(ok);
     if (ok && onSaved) { try { onSaved(); } catch (e) { console.warn(e); } }
+  }
+  function takeStoredDrafts() {
+    const res = L.mergeNewer(state.drafts, Store.loadRawDrafts());
+    if (!res.changed.length) return;
+    state.drafts = res.drafts;
+    /* Redraw after the current action has finished. */
+    setTimeout(function () { showStoredChanges(res.changed); }, 0);
+  }
+  function showStoredChanges(ids) {
+    const d = activeDraft();
+    if (!d) {
+      const first = visibleDrafts().sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0];
+      state.activeId = null;
+      if (first) openDraft(first.id); else renderAll();
+      return;
+    }
+    renderList();
+    if (ids.indexOf(d.id) < 0) return;
+    if (d.chapters && d.chapters.length && !d.chapters.some(function (c) { return c.id === state.activeChapterId; })) state.activeChapterId = d.chapters[0].id;
+    const ta = $('editor');
+    const start = ta.selectionStart, end = ta.selectionEnd;
+    renderEditor();
+    ta.setSelectionRange(start, end);
+    renderTools();
   }
   function saveNow() {
     state.dirty = true;
@@ -404,6 +436,8 @@
     const d = state.drafts.find(function (x) { return x.id === id && !x.deleted; });
     if (!d) { state.activeId = null; renderAll(); return; }
     state.activeId = id;
+    state.reading = null;
+    state.calView = null;
     if (d.mode === 'story') ensureStory(d);
     if (d.mode === 'journal') ensureJournal(d);
     if (d.mode === 'letter') ensureLetter(d);
@@ -436,6 +470,8 @@
     if (!ok) return;
     d.deleted = true;
     d.updatedAt = Date.now();
+    state.drafts[state.drafts.indexOf(d)] = L.tombstone(d);
+    state.reading = null;
     if (state.activeId === id) {
       state.activeId = null;
       const next = visibleDrafts().sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0];
@@ -471,7 +507,7 @@
 
     function onEditorInput() {
     const d = activeDraft(); if (!d) return;
-    if (d.locked && !state.passcodes[d.id]) return;
+    if (d.locked) return;
     const ta = $('editor');
     setCurrentText(d, ta.value);
     touch(d);
@@ -506,7 +542,7 @@
   }
 
   function onEditorKeyDown(e) {
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'Tab' && !$('editor').readOnly && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const d = activeDraft();
       if (!d) return;
@@ -668,6 +704,7 @@
   function handleEscape() {
     if (!$('modal').hidden) { closeModal(); return; }
     if (!$('downloadMenu').hidden) { closeMenus(); return; }
+    if (document.body.classList.contains('more-open')) { setMore(false); return; }
     if (state.toolsOpen) { state.toolsOpen = false; renderTools(); return; }
     if (document.body.classList.contains('sidebar-open')) { document.body.classList.remove('sidebar-open'); return; }
     if (state.prefs.focus) setPref('focus', false);
@@ -823,6 +860,12 @@
     $('btnDownload').setAttribute('aria-expanded', 'false');
   }
 
+  /* ---------- More menu (narrow screens) ---------- */
+  function setMore(open) {
+    document.body.classList.toggle('more-open', open);
+    $('btnMore').setAttribute('aria-expanded', String(open));
+  }
+
   /* ---------- events ---------- */
   function bindEvents() {
     document.addEventListener('keydown', onGlobalKeyDown, true);
@@ -912,6 +955,8 @@
     });
     document.addEventListener('click', function (e) {
       if (!e.target.closest('.menu-wrap')) closeMenus();
+      if (e.target.closest('#btnMore')) setMore(!document.body.classList.contains('more-open'));
+      else if (!e.target.closest('#topActions') || e.target.closest('button')) setMore(false);
     });
     $('btnTools').addEventListener('click', function () {
       state.toolsOpen = !state.toolsOpen;
@@ -976,6 +1021,9 @@
     $('modalClose').addEventListener('click', closeModal);
     $('modal').addEventListener('click', function (e) { if (e.target === $('modal')) closeModal(); });
 
+    window.addEventListener('storage', function (e) {
+      if (e.key === Store.DRAFTS_KEY) takeStoredDrafts();
+    });
     window.addEventListener('beforeunload', flushSave);
     window.addEventListener('pagehide', flushSave);
     document.addEventListener('visibilitychange', function () {
@@ -1280,7 +1328,8 @@
   function calendarHtml(d) {
     ensureJournal(d);
     const key = d.journal.date;
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+    const shown = (state.calView && state.calView.id === d.id) ? state.calView.month : key;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(shown);
     const y = m ? Number(m[1]) : new Date().getFullYear();
     const mo = m ? Number(m[2]) - 1 : new Date().getMonth();
     const first = new Date(y, mo, 1);
@@ -1320,8 +1369,14 @@
     html += '<div class="tool-card"><h3>Calendar</h3>' + calendarHtml(d) + '</div>';
     html += '<div class="tool-card"><h3>Passcode lock</h3>';
     if (d.locked) {
-      html += '<p class="tools-note">This entry is locked.</p>';
-      html += '<button class="btn small" data-journal-action="unlock">Unlock</button>';
+      if (state.reading && state.reading.id === d.id) {
+        html += '<p class="tools-note">Reading only. The saved entry stays locked. Remove the lock to edit.</p>';
+        html += '<button class="btn small" data-journal-action="hide">Hide</button> ';
+      } else {
+        html += '<p class="tools-note">This entry is locked.</p>';
+        html += '<button class="btn small" data-journal-action="unlock">Unlock to read</button> ';
+      }
+      html += '<button class="btn small" data-journal-action="removeLock">Remove lock</button>';
     } else {
       html += '<button class="btn small" data-journal-action="lock">Lock with passcode</button>';
     }
@@ -1357,27 +1412,38 @@
 
   async function lockJournal(d) {
     const pw = window.prompt('Choose a passcode (at least 4 characters):');
-    if (!pw || pw.length < 4) { toast('Passcode too short.'); return; }
+    if (pw === null) return;
+    if (pw.length < 4) { toast('Passcode too short.'); return; }
+    const again = window.prompt('Type the passcode again. It cannot be recovered if you forget it.');
+    if (again === null) return;
+    if (again !== pw) { toast('Passcodes do not match. Entry not locked.'); return; }
     const content = currentText(d);
     const enc = await encryptText(pw, content);
     setCurrentText(d, enc);
     d.locked = true;
-    state.passcodes[d.id] = pw;
+    state.reading = null;
     touch(d); saveNow();
     renderEditor(); renderTools();
     toast('Entry locked.');
   }
-  async function unlockJournal(d) {
+  async function openLocked(d, remove) {
     const pw = window.prompt('Enter passcode:');
     if (!pw) return;
+    const id = d.id;
     try {
       const dec = await decryptText(pw, currentText(d));
-      state.passcodes[d.id] = pw;
-      setCurrentText(d, dec);
-      d.locked = false;
-      touch(d); saveNow();
+      const now = activeDraft();
+      if (!now || now.id !== id || !now.locked) return;
+      if (remove) {
+        setCurrentText(now, dec);
+        now.locked = false;
+        state.reading = null;
+        touch(now); saveNow();
+      } else {
+        state.reading = { id: id, text: dec };
+      }
       renderEditor(); renderTools();
-      toast('Entry unlocked.');
+      toast(remove ? 'Lock removed.' : 'Entry opened for reading.');
     } catch (e) {
       toast('Wrong passcode.');
     }
@@ -1399,20 +1465,26 @@
       touch(d); saveNow(); renderTools();
     } else if (act === 'pickDay') {
       ensureJournal(d);
+      state.calView = null;
       d.journal.date = b.dataset.day;
       touch(d); saveNow(); renderTools(); renderEditor();
     } else if (act === 'prevMonth' || act === 'nextMonth') {
       ensureJournal(d);
-      const parts = d.journal.date.split('-');
+      const parts = ((state.calView && state.calView.id === d.id) ? state.calView.month : d.journal.date).split('-');
       let y = Number(parts[0]), mo = Number(parts[1]) - 1;
       if (act === 'prevMonth') { mo -= 1; if (mo < 0) { mo = 11; y -= 1; } }
       else { mo += 1; if (mo > 11) { mo = 0; y += 1; } }
-      d.journal.date = y + '-' + String(mo + 1).padStart(2, '0') + '-01';
-      touch(d); saveNow(); renderTools();
+      state.calView = { id: d.id, month: y + '-' + String(mo + 1).padStart(2, '0') + '-01' };
+      renderTools();
     } else if (act === 'lock') {
       lockJournal(d);
     } else if (act === 'unlock') {
-      unlockJournal(d);
+      openLocked(d, false);
+    } else if (act === 'removeLock') {
+      openLocked(d, true);
+    } else if (act === 'hide') {
+      state.reading = null;
+      renderEditor(); renderTools();
     }
   });
 
@@ -1475,6 +1547,7 @@
     if (b.dataset.letterAction === 'template') {
       const tpl = LETTER_TEMPLATES[b.dataset.tpl];
       if (tpl) {
+        if (currentText(d).trim() && !window.confirm('Replace the text of this letter with the template? Your current text will be lost.')) return;
         d.letter.template = b.dataset.tpl;
         const body = tpl.replace(/\{to\}/g, d.letter.to || '').replace(/\{from\}/g, d.letter.from || '');
         setCurrentText(d, body);
