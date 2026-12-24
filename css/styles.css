@@ -59,6 +59,8 @@ body[data-theme="night"] .search-box input { background: #2b251f; color: #ece2d0
 .draft-item .di-snippet mark { background: #f0b45a; color: #2a241d; padding: 0 2px; border-radius: 2px; }
 body[data-theme="night"] .draft-item { background: #2b251f; border-color: rgba(255,255,255,.12); color: #ece2d0; }
 body[data-theme="night"] .draft-item .di-meta, body[data-theme="night"] .draft-item .di-snippet { color: #a39580; }
+.sidebar-backup { display: flex; gap: 6px; justify-content: center; margin-top: 12px; }
+.sidebar-backup + .sidebar-foot { margin-top: 6px; }
 .sidebar-foot { margin-top: 12px; font-size: 11px; color: #6f604e; text-align: center; }
 
 /* ---------- desk and paper ---------- */

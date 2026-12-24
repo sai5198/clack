@@ -763,6 +763,54 @@
     $('printRoot').innerHTML = '';
   });
 
+  /* ---------- backup and restore ---------- */
+  function backupFileName(now) {
+    const d = new Date(now || Date.now());
+    return 'clack-backup-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '.json';
+  }
+  function exportBackup() {
+    flushSave();
+    const data = L.buildBackup(state.drafts);
+    if (!data.drafts.length) { toast('No drafts to back up yet.', 3200); return; }
+    downloadBlob(backupFileName(), new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    toast('Backup saved: ' + data.drafts.length + (data.drafts.length === 1 ? ' draft.' : ' drafts.'), 3200);
+  }
+  function importBackupText(text, fileName) {
+    const parsed = L.parseBackup(text);
+    if (!parsed.ok) { toast(parsed.error, 5200); return; }
+    const n = parsed.drafts.length;
+    const ok = window.confirm('Restore ' + n + (n === 1 ? ' draft' : ' drafts') + ' from ' + (fileName || 'this file') + '?\n\nDrafts on this device stay. Missing drafts are added. A draft is updated only when the backup copy is newer.');
+    if (!ok) return;
+    const res = L.mergeRestore(state.drafts, parsed.drafts);
+    state.drafts = res.drafts;
+    saveNow();
+    if (!activeDraft()) {
+      const first = visibleDrafts().sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0];
+      if (first) openDraft(first.id); else renderAll();
+    } else {
+      renderList();
+      renderEditor();
+      renderGoal();
+      renderTools();
+    }
+    toast('Restored: ' + res.added + ' added, ' + res.updated + ' updated, ' + res.skipped + ' unchanged.', 4200);
+  }
+  function onBackupFileChosen(e) {
+    const input = e.target;
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      input.value = '';
+      importBackupText(String(reader.result || ''), file.name);
+    };
+    reader.onerror = function () {
+      input.value = '';
+      toast('Could not read that file. Try again.', 4200);
+    };
+    reader.readAsText(file);
+  }
+
   /* ---------- download menu ---------- */
   function toggleMenu() {
     const menu = $('downloadMenu');
@@ -852,6 +900,9 @@
       toast(on ? 'No-backspace mode is on. Backspace and Delete are blocked.' : 'No-backspace mode is off.');
     });
     $('btnCopy').addEventListener('click', copyActive);
+    $('btnBackup').addEventListener('click', exportBackup);
+    $('btnRestore').addEventListener('click', function () { $('backupFile').click(); });
+    $('backupFile').addEventListener('change', onBackupFileChosen);
     $('btnDownload').addEventListener('click', function (e) { e.stopPropagation(); toggleMenu(); });
     $('downloadMenu').addEventListener('click', function (e) {
       const b = e.target.closest('[data-download]');

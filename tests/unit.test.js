@@ -214,3 +214,95 @@ test('highlightHtml escapes text and marks every match', function () {
   assert.equal(L.highlightHtml('Sea sea SEArch', 'sea'), '<mark>Sea</mark> <mark>sea</mark> <mark>SEA</mark>rch');
   assert.equal(L.highlightHtml('<x>', ''), '&lt;x&gt;');
 });
+
+/* ---------- backup and restore ---------- */
+
+test('buildBackup keeps live drafts and skips deleted ones', function () {
+  const a = L.newDraft('note', 1700000000000);
+  a.title = 'Alpha'; a.content = 'first';
+  const s = L.newDraft('story', 1700000001000);
+  s.title = 'Tale';
+  s.chapters = [{ id: 'c1', title: 'One', content: 'chapter one' }, { id: 'c2', title: 'Two', content: 'chapter two' }];
+  s.characters = [{ id: 'x1', name: 'Mara', role: 'hero', notes: 'notes' }];
+  const gone = L.newDraft('note', 1700000002000);
+  gone.title = 'Gone'; gone.deleted = true;
+  const b = L.buildBackup([a, s, gone], 1700000009000);
+  assert.equal(b.app, 'clack');
+  assert.equal(b.version, L.BACKUP_VERSION);
+  assert.equal(b.exportedAt, new Date(1700000009000).toISOString());
+  assert.equal(b.drafts.length, 2);
+  assert.equal(b.drafts[0].title, 'Alpha');
+  assert.equal(b.drafts[0].content, 'first');
+  assert.equal(b.drafts[1].mode, 'story');
+  assert.equal(b.drafts[1].chapters.length, 2);
+  assert.equal(b.drafts[1].chapters[1].content, 'chapter two');
+  assert.equal(b.drafts[1].characters[0].name, 'Mara');
+  assert.equal(b.drafts.some(function (d) { return d.deleted; }), false);
+  assert.deepEqual(L.buildBackup([], 1700000009000).drafts, []);
+});
+
+test('parseBackup reads its own export, plain arrays and messy text', function () {
+  const a = L.newDraft('note', 1700000000000);
+  a.title = 'Round trip'; a.content = 'line one\nline two';
+  const json = JSON.stringify(L.buildBackup([a], 1700000009000));
+  const parsed = L.parseBackup('\uFEFF' + json);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.drafts.length, 1);
+  assert.equal(parsed.drafts[0].id, a.id);
+  assert.equal(parsed.drafts[0].title, 'Round trip');
+  assert.equal(parsed.drafts[0].content, 'line one\nline two');
+
+  const plain = L.parseBackup(JSON.stringify([{ id: 'p1', title: 'Plain', content: 'hi' }]));
+  assert.equal(plain.ok, true);
+  assert.equal(plain.drafts[0].title, 'Plain');
+
+  const deleted = L.parseBackup(JSON.stringify({ drafts: [{ id: 'd1', content: 'x', deleted: true }, { id: 'd2', content: 'keep' }] }));
+  assert.equal(deleted.drafts.length, 1);
+  assert.equal(deleted.drafts[0].id, 'd2');
+
+  const dup = L.parseBackup(JSON.stringify([{ id: 'x', content: 'old', updatedAt: 1 }, { id: 'x', content: 'new', updatedAt: 2 }]));
+  assert.equal(dup.drafts.length, 1);
+  assert.equal(dup.drafts[0].content, 'new');
+});
+
+test('parseBackup rejects files that are not backups', function () {
+  assert.equal(L.parseBackup('').ok, false);
+  assert.equal(L.parseBackup('not json {').ok, false);
+  assert.equal(L.parseBackup('{}').ok, false);
+  assert.equal(L.parseBackup('123').ok, false);
+  assert.equal(L.parseBackup('[1, 2, 3]').ok, false);
+  assert.equal(L.parseBackup(JSON.stringify({ app: 'clack', version: 2, drafts: [{ id: 'a', content: 'x' }] })).ok, false);
+  assert.equal(L.parseBackup(JSON.stringify({ version: 1, drafts: [] })).ok, false);
+  assert.ok(L.parseBackup('{"foo": 1}').error.length > 0);
+});
+
+test('mergeRestore adds missing drafts, updates older ones and keeps newer local ones', function () {
+  const localNewer = { id: 'a', title: 'Local newer', mode: 'note', content: 'second version', updatedAt: 200, createdAt: 100, deleted: false };
+  const localOnly = { id: 'c', title: 'Only here', mode: 'note', content: 'local only', updatedAt: 50, createdAt: 50, deleted: false };
+  const incoming = [
+    { id: 'a', title: 'Alpha', mode: 'note', content: 'first version', updatedAt: 100, createdAt: 100 },
+    { id: 'b', title: 'Beta', mode: 'story', content: '', updatedAt: 150, createdAt: 150, chapters: [{ id: 'ch1', title: 'One', content: 'chapter text' }] },
+    { id: 'c', title: 'Older copy', mode: 'note', content: 'old', updatedAt: 40, createdAt: 40 }
+  ];
+  const r = L.mergeRestore([localNewer, localOnly], incoming, 1000);
+  assert.equal(r.added, 1);
+  assert.equal(r.updated, 0);
+  assert.equal(r.skipped, 2);
+  assert.equal(r.drafts.length, 3);
+  assert.equal(r.drafts[0].content, 'second version', 'newer local copy stays');
+  assert.equal(r.drafts.find(function (d) { return d.id === 'b'; }).chapters[0].content, 'chapter text');
+  assert.equal(r.drafts.find(function (d) { return d.id === 'c'; }).content, 'local only', 'draft missing from the backup stays');
+
+  const newer = L.mergeRestore(r.drafts, [{ id: 'a', title: 'Alpha', mode: 'note', content: 'from backup', updatedAt: 300, createdAt: 100 }], 1000);
+  assert.equal(newer.updated, 1);
+  assert.equal(newer.added, 0);
+  assert.equal(newer.skipped, 0);
+  assert.equal(newer.drafts.find(function (d) { return d.id === 'a'; }).content, 'from backup', 'newer backup copy wins');
+
+  const tomb = { id: 'b', mode: 'story', content: '', updatedAt: 500, createdAt: 150, deleted: true, chapters: [{ id: 'ch1', title: 'One', content: 'chapter text' }] };
+  const back = L.mergeRestore([tomb], [{ id: 'b', title: 'Beta', mode: 'story', content: '', updatedAt: 150, createdAt: 150, chapters: [{ id: 'ch1', title: 'One', content: 'chapter text' }] }], 1000);
+  assert.equal(back.added, 1);
+  assert.equal(back.drafts[0].deleted, false);
+  assert.equal(back.drafts[0].title, 'Beta');
+  assert.ok(back.drafts[0].updatedAt > 500, 'brought-back draft gets a time newer than the delete: ' + back.drafts[0].updatedAt);
+});

@@ -319,11 +319,87 @@
     return 'Untitled ' + MODE_INFO[d.mode].label.toLowerCase();
   }
 
+  /* ---------- backup and restore ---------- */
+  const BACKUP_VERSION = 1;
+  function looksLikeDraft(v) {
+    return !!(v && typeof v === 'object' && !Array.isArray(v) &&
+      (typeof v.id === 'string' || typeof v.content === 'string' || typeof v.title === 'string' || typeof v.mode === 'string' || Array.isArray(v.chapters)));
+  }
+  /* One JSON file with every live draft. Deleted drafts are left out. */
+  function buildBackup(drafts, now) {
+    const list = [];
+    (drafts || []).forEach(function (d) {
+      if (!d || typeof d !== 'object' || d.deleted) return;
+      list.push(normalizeDraft(d));
+    });
+    return { app: 'clack', version: BACKUP_VERSION, exportedAt: new Date(now || Date.now()).toISOString(), drafts: list };
+  }
+  /* Read a backup file. Accepts the Clack format or a plain list of drafts. */
+  function parseBackup(input) {
+    let data = input;
+    if (typeof input === 'string') {
+      const text = input.replace(/^\uFEFF/, '').trim();
+      if (!text) return { ok: false, error: 'This file is empty.' };
+      try { data = JSON.parse(text); }
+      catch (e) { return { ok: false, error: 'This file is not a Clack backup. It is not valid JSON.' }; }
+    }
+    let list = null;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === 'object' && Array.isArray(data.drafts)) {
+      const v = data.version;
+      if (v !== undefined && (typeof v !== 'number' || v < 1 || v > BACKUP_VERSION)) {
+        return { ok: false, error: 'This backup was made by a newer version of Clack. It cannot be restored here.' };
+      }
+      list = data.drafts;
+    }
+    if (!list) return { ok: false, error: 'This file is not a Clack backup.' };
+    const out = [];
+    const pos = {};
+    list.forEach(function (item) {
+      if (!looksLikeDraft(item) || item.deleted) return;
+      const d = normalizeDraft(item);
+      if (pos[d.id] !== undefined) {
+        if (d.updatedAt > out[pos[d.id]].updatedAt) out[pos[d.id]] = d;
+        return;
+      }
+      pos[d.id] = out.length;
+      out.push(d);
+    });
+    if (!out.length) return { ok: false, error: 'No drafts found in this backup file.' };
+    return { ok: true, drafts: out };
+  }
+  /* Put backup drafts back next to the local ones. A draft on this device is
+   * kept when it is newer than the backup copy. A draft deleted after the
+   * backup was made comes back. */
+  function mergeRestore(localDrafts, incoming, now) {
+    const t = now || Date.now();
+    const merged = (localDrafts || []).slice();
+    const pos = {};
+    merged.forEach(function (d, i) { if (d && d.id) pos[d.id] = i; });
+    let added = 0, updated = 0, skipped = 0;
+    (incoming || []).forEach(function (raw) {
+      if (!looksLikeDraft(raw)) return;
+      const inc = normalizeDraft(raw);
+      if (inc.deleted) return;
+      const i = pos[inc.id];
+      if (i === undefined) { pos[inc.id] = merged.length; merged.push(inc); added++; return; }
+      const cur = merged[i];
+      if (!cur || cur.deleted) {
+        if (cur) inc.updatedAt = Math.max(inc.updatedAt || 0, (cur.updatedAt || 0) + 1, t);
+        merged[i] = inc; added++; return;
+      }
+      if ((inc.updatedAt || 0) > (cur.updatedAt || 0)) { merged[i] = inc; updated++; }
+      else skipped++;
+    });
+    return { drafts: merged, added: added, updated: updated, skipped: skipped };
+  }
+
   return {
     MODES: MODES, MODE_INFO: MODE_INFO, PLACEHOLDERS: PLACEHOLDERS,
     uid: uid, escapeHtml: escapeHtml, wordCount: wordCount,
     dayKey: dayKey, prettyDay: prettyDay, timeAgo: timeAgo,
     newDraft: newDraft, normalizeDraft: normalizeDraft, fromLegacy: fromLegacy, mergeDrafts: mergeDrafts,
+    BACKUP_VERSION: BACKUP_VERSION, buildBackup: buildBackup, parseBackup: parseBackup, mergeRestore: mergeRestore,
     searchDrafts: searchDrafts, highlightHtml: highlightHtml,
     chapterList: chapterList, draftBody: draftBody, draftWordCount: draftWordCount, displayTitle: displayTitle,
     syllableCount: syllableCount, countSyllables: countSyllables, syllableCountWord: syllableCountWord, streakDays: streakDays

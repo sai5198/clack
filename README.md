@@ -13,6 +13,7 @@ A typewriter-style writing website. It works offline in the browser and can sync
 - **Letter:** four templates, envelope preview (from, to, address), wax seal. The seal prints on the PDF.
 - **Poem:** live syllable count per line in the Tools panel and on the page, plus a rhyme finder (Datamuse API, with an offline message).
 - **Saving:** local first (`localStorage`), then sync. Old drafts from the first version (`clack.drafts`) are imported on first load.
+- **Backup and restore:** the **Backup** button in the sidebar saves all drafts to one JSON file (`clack-backup-YYYY-MM-DD.json`). The **Restore** button loads that file back. Restore keeps drafts on this device, adds missing drafts, and updates a draft only when the backup copy is newer. Locked journal entries stay encrypted in the backup and still need their passcode.
 
 ## Stack
 
@@ -66,7 +67,7 @@ npm run test:live     # main features on the deployed site
 - Unit tests: `tests/unit.test.js`.
 - Browser tests: `tests/e2e.mjs`. It starts a local static server and a mock Supabase, then runs real Chrome headless against `http://127.0.0.1`. The mock accounts use `@test.dev` emails.
 - Sample tests: `tests/samples.mjs`. It uses one sample note, story, script, journal entry, letter, poem and cloud sync, and checks the typewriter keyboard motion and sounds.
-- Live check: `tests/live.mjs`. It runs real Chrome headless against the deployed site `https://clack-fawn.vercel.app` and checks typing, local save after reload, the old-typewriter keyboard, copy, and TXT, Word and PDF export. Check another deploy with `npm run test:live -- https://your-site.example`.
+- Live check: `tests/live.mjs`. It runs real Chrome headless against the deployed site `https://clack-fawn.vercel.app` and checks typing, local save after reload, the old-typewriter keyboard, copy, TXT, Word and PDF export, and backup and restore in a new browser. Check another deploy with `npm run test:live -- https://your-site.example`.
 - All browser runners share their helpers from `tests/harness.mjs`.
 - Set `TEST_ONLY="part of a test name"` to run one browser test.
 - Screenshots for a visual check: `node tests/screenshots.mjs` (saved to `tests/artifacts`, not committed).

@@ -50,6 +50,11 @@
         <input id="searchInput" type="search" placeholder="Search all drafts" autocomplete="off" aria-label="Search all drafts">
       </div>
       <div class="list" id="draftList"></div>
+      <div class="sidebar-backup">
+        <button class="mini" id="btnBackup" title="Save all drafts to a JSON file">Backup</button>
+        <button class="mini" id="btnRestore" title="Load drafts from a backup JSON file">Restore</button>
+        <input id="backupFile" type="file" accept=".json,application/json" hidden aria-label="Backup file">
+      </div>
       <div class="sidebar-foot" id="accountMini">Local only · saved on this device</div>
     </aside>
 

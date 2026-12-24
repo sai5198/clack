@@ -152,6 +152,36 @@ test('PDF export prints the note as a valid PDF', async ({ page }) => {
   await assertPdf(page);
 });
 
+test('backup saves all drafts to a JSON file and restore brings them back in a new browser', async ({ page }) => {
+  await openNote(page, TITLE, TEXT);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnBackup')]);
+  assert(/^clack-backup-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), 'backup file name: ' + dl.suggestedFilename());
+  const file = await dl.path();
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  eq(data.app, 'clack', 'backup app');
+  eq(data.drafts.length, 1, 'one draft in the backup');
+  eq(data.drafts[0].title, TITLE, 'draft title in backup');
+  eq(data.drafts[0].content, TEXT, 'draft text in backup');
+  assert((await page.textContent('#toast')).includes('1 draft'), 'backup toast');
+
+  const other = await openApp(browser, LIVE, {});
+  try {
+    assert(await other.page.locator('#welcome').isVisible(), 'new browser starts empty');
+    other.page.__onDialog = async (d) => d.accept();
+    const [fc] = await Promise.all([other.page.waitForEvent('filechooser'), other.page.click('#btnRestore')]);
+    await fc.setFiles(file);
+    await waitFor(async () => (await other.page.locator('#draftList .draft-item').count()) === 1, 6000, 'draft restored');
+    const saved = await storedDrafts(other.page);
+    eq(saved.length, 1, 'one draft stored after restore');
+    eq(saved[0].title, TITLE, 'restored title');
+    eq(saved[0].content, TEXT, 'restored text');
+    await other.page.reload();
+    eq(await other.page.inputValue('#titleInput'), TITLE, 'title after reload');
+    eq(await other.page.inputValue('#editor'), TEXT, 'text after reload');
+    if (other.errors.length) throw new Error(other.errors.join(' | '));
+  } finally { await other.context.close(); }
+});
+
 /* ---------------- runner ---------------- */
 
 let failed = 0;

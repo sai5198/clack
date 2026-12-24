@@ -613,6 +613,158 @@ test('poem: live syllable counts and rhyme finder', async ({ page }) => {
   await waitFor(async () => (await page.locator('#rhymeResults').textContent()).includes('Offline'), 4000, 'offline fallback');
 });
 
+/* ---------------- backup and restore ---------------- */
+
+test('backup exports all drafts to one JSON file and restore brings them back on a new browser', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Backup note');
+  await page.fill('#editor', 'ink and paper');
+  await newDraft(page, 'story');
+  await page.fill('#titleInput', 'Backup story');
+  await page.fill('#editor', 'Chapter one words');
+  await page.click('[data-chapter-action="add"]');
+  await page.fill('#editor', 'Chapter two words');
+  await newDraft(page, 'poem');
+  await page.fill('#titleInput', 'Backup poem');
+  await page.fill('#editor', 'roses are red');
+  await sleep(450);
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnBackup')]);
+  assert(/^clack-backup-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), 'backup file name: ' + dl.suggestedFilename());
+  const file = await dl.path();
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  eq(data.app, 'clack', 'backup app');
+  eq(data.version, 1, 'backup version');
+  assert(!isNaN(Date.parse(data.exportedAt)), 'exportedAt is a date');
+  eq(data.drafts.length, 3, 'three drafts in the backup');
+  assert(data.drafts.some(function (d) { return d.title === 'Backup note' && d.content === 'ink and paper'; }), 'note in backup');
+  const story = data.drafts.find(function (d) { return d.title === 'Backup story'; });
+  eq(story.chapters.length, 2, 'story chapters in backup');
+  eq(story.chapters[1].content, 'Chapter two words', 'second chapter in backup');
+  assert((await page.textContent('#toast')).includes('3 drafts'), 'export toast');
+
+  const b = await openApp({ cloud: cloudCfg });
+  try {
+    assert(await b.page.locator('#welcome').isVisible(), 'new browser starts empty');
+    b.page.__onDialog = async (d) => d.accept();
+    const [fc] = await Promise.all([b.page.waitForEvent('filechooser'), b.page.click('#btnRestore')]);
+    await fc.setFiles(file);
+    await waitFor(async () => (await b.page.locator('#draftList .draft-item').count()) === 3, 6000, 'three drafts restored');
+    assert((await b.page.textContent('#toast')).includes('3 added'), 'restore toast');
+    const titles = await b.page.locator('#draftList .di-title').allTextContents();
+    assert(titles.includes('Backup note') && titles.includes('Backup story') && titles.includes('Backup poem'), 'restored titles: ' + titles.join(', '));
+    const saved = await storedDrafts(b.page);
+    eq(saved.length, 3, 'three drafts stored');
+    assert(saved.some(function (d) { return d.title === 'Backup poem' && d.content === 'roses are red'; }), 'poem text stored');
+    await b.page.locator('#draftList .draft-item', { hasText: 'Backup story' }).click();
+    eq(await b.page.inputValue('#editor'), 'Chapter one words', 'restored story chapter one');
+    eq(await b.page.locator('.chapter-tab[data-chapter-action="open"]').count(), 2, 'restored story has two chapters');
+    await b.page.locator('#draftList .draft-item', { hasText: 'Backup note' }).click();
+    eq(await b.page.inputValue('#editor'), 'ink and paper', 'restored note text');
+    await b.page.reload();
+    eq(await b.page.locator('#draftList .draft-item').count(), 3, 'restored drafts stay after reload');
+    if (b.errors.length) throw new Error(b.errors.join(' | '));
+  } finally { await b.context.close(); }
+});
+
+test('restore keeps newer local drafts, brings back a deleted draft and skips unchanged ones', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Alpha');
+  await page.fill('#editor', 'first version');
+  await newDraft(page, 'note');
+  await page.fill('#titleInput', 'Beta');
+  await page.fill('#editor', 'beta text');
+  await sleep(450);
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnBackup')]);
+  const backup = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+
+  /* Change the device after the backup: delete Beta, edit Alpha, add Gamma. */
+  page.__onDialog = async (d) => d.accept();
+  await page.locator('#draftList .draft-item', { hasText: 'Beta' }).locator('.di-del').click();
+  await page.locator('#draftList .draft-item', { hasText: 'Alpha' }).click();
+  await page.fill('#editor', 'second version');
+  await newDraft(page, 'note');
+  await page.fill('#titleInput', 'Gamma');
+  await page.fill('#editor', 'gamma text');
+  await sleep(450);
+
+  let asked = '';
+  page.__onDialog = async (d) => { asked = d.message(); await d.accept(); };
+  let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(await dl.path());
+  await waitFor(async () => (await page.textContent('#toast')).includes('1 unchanged'), 5000, 'restore toast');
+  assert(asked.startsWith('Restore 2 drafts from ') && asked.includes('Drafts on this device stay'), 'confirm names the draft count and keeps local drafts: ' + asked);
+  eq(await page.textContent('#toast'), 'Restored: 1 added, 0 updated, 1 unchanged.', 'restore counts');
+  eq(await page.locator('#draftList .draft-item').count(), 3, 'Alpha, Beta and Gamma are listed');
+  let saved = await storedDrafts(page);
+  const alpha = saved.find(function (d) { return d.title === 'Alpha'; });
+  const beta = saved.find(function (d) { return d.title === 'Beta'; });
+  eq(alpha.content, 'second version', 'newer local Alpha stays');
+  eq(beta.content, 'beta text', 'deleted Beta comes back');
+  eq(beta.deleted, false, 'Beta is live again');
+  assert(saved.some(function (d) { return d.title === 'Gamma' && d.content === 'gamma text'; }), 'Gamma not in the backup stays');
+
+  /* A backup copy with a newer time updates the draft on this device. */
+  const edited = backup.drafts.find(function (d) { return d.title === 'Alpha'; });
+  edited.content = 'from a newer backup';
+  edited.updatedAt = Math.max(alpha.updatedAt, Date.now()) + 100000;
+  const newerFile = path.join(ARTIFACTS, 'backup-newer.json');
+  fs.writeFileSync(newerFile, JSON.stringify(backup));
+  page.__onDialog = async (d) => d.dismiss();
+  [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(newerFile);
+  await sleep(300);
+  eq((await storedDrafts(page)).find(function (d) { return d.title === 'Alpha'; }).content, 'second version', 'cancelled restore changes nothing');
+
+  page.__onDialog = async (d) => d.accept();
+  [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(newerFile);
+  await waitFor(async () => (await page.textContent('#toast')).includes('1 updated'), 5000, 'update toast');
+  eq(await page.textContent('#toast'), 'Restored: 0 added, 1 updated, 1 unchanged.', 'update counts');
+  saved = await storedDrafts(page);
+  eq(saved.find(function (d) { return d.title === 'Alpha'; }).content, 'from a newer backup', 'newer backup copy updates Alpha');
+  eq(saved.length, 3, 'no extra drafts');
+});
+
+test('restore rejects files that are not backups and an empty backup downloads nothing', async ({ page }) => {
+  await page.click('#btnBackup');
+  await sleep(200);
+  assert((await page.textContent('#toast')).includes('No drafts to back up'), 'empty backup message');
+  eq(await page.locator('#draftList .draft-item').count(), 0, 'no drafts');
+
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Keep me');
+  await page.fill('#editor', 'safe words');
+  await sleep(450);
+  let confirmed = false;
+  page.__onDialog = async (d) => { confirmed = true; await d.dismiss(); };
+
+  const badJson = path.join(ARTIFACTS, 'not-a-backup.json');
+  fs.writeFileSync(badJson, '{not json');
+  let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(badJson);
+  await waitFor(async () => (await page.textContent('#toast')).includes('not valid JSON'), 4000, 'bad json message');
+
+  const wrong = path.join(ARTIFACTS, 'wrong-shape.json');
+  fs.writeFileSync(wrong, JSON.stringify({ hello: 'world' }));
+  [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(wrong);
+  await waitFor(async () => (await page.textContent('#toast')).includes('not a Clack backup'), 4000, 'wrong shape message');
+
+  const future = path.join(ARTIFACTS, 'future-backup.json');
+  fs.writeFileSync(future, JSON.stringify({ app: 'clack', version: 99, drafts: [{ id: 'z', title: 'Z', mode: 'note', content: 'z' }] }));
+  [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btnRestore')]);
+  await fc.setFiles(future);
+  await waitFor(async () => (await page.textContent('#toast')).includes('newer version'), 4000, 'future version message');
+
+  assert(!confirmed, 'bad files never ask to restore');
+  const saved = await storedDrafts(page);
+  eq(saved.length, 1, 'one draft stored');
+  eq(saved[0].title, 'Keep me', 'draft unchanged');
+  eq(await page.inputValue('#editor'), 'safe words', 'editor unchanged');
+});
+
 /* ---------------- runner ---------------- */
 
 let failed = 0;
