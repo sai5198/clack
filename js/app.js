@@ -704,6 +704,7 @@
   function handleEscape() {
     if (!$('modal').hidden) { closeModal(); return; }
     if (!$('downloadMenu').hidden) { closeMenus(); return; }
+    if (document.body.classList.contains('more-open')) { setMore(false); return; }
     if (state.toolsOpen) { state.toolsOpen = false; renderTools(); return; }
     if (document.body.classList.contains('sidebar-open')) { document.body.classList.remove('sidebar-open'); return; }
     if (state.prefs.focus) setPref('focus', false);
@@ -859,6 +860,12 @@
     $('btnDownload').setAttribute('aria-expanded', 'false');
   }
 
+  /* ---------- More menu (narrow screens) ---------- */
+  function setMore(open) {
+    document.body.classList.toggle('more-open', open);
+    $('btnMore').setAttribute('aria-expanded', String(open));
+  }
+
   /* ---------- events ---------- */
   function bindEvents() {
     document.addEventListener('keydown', onGlobalKeyDown, true);
@@ -948,6 +955,8 @@
     });
     document.addEventListener('click', function (e) {
       if (!e.target.closest('.menu-wrap')) closeMenus();
+      if (e.target.closest('#btnMore')) setMore(!document.body.classList.contains('more-open'));
+      else if (!e.target.closest('#topActions') || e.target.closest('button')) setMore(false);
     });
     $('btnTools').addEventListener('click', function () {
       state.toolsOpen = !state.toolsOpen;
@@ -1403,7 +1412,11 @@
 
   async function lockJournal(d) {
     const pw = window.prompt('Choose a passcode (at least 4 characters):');
-    if (!pw || pw.length < 4) { toast('Passcode too short.'); return; }
+    if (pw === null) return;
+    if (pw.length < 4) { toast('Passcode too short.'); return; }
+    const again = window.prompt('Type the passcode again. It cannot be recovered if you forget it.');
+    if (again === null) return;
+    if (again !== pw) { toast('Passcodes do not match. Entry not locked.'); return; }
     const content = currentText(d);
     const enc = await encryptText(pw, content);
     setCurrentText(d, enc);

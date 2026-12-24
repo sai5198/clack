@@ -595,6 +595,33 @@ test('a deleted draft keeps none of its text', async ({ page }) => {
   assert(raw.includes('"deleted":true'), 'delete still recorded');
 });
 
+test('journal: mismatched passcodes leave the entry unlocked', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="journal"]');
+  await page.fill('#editor', 'keep me readable');
+  await page.click('#btnTools');
+  let n = 0;
+  page.__onDialog = async (d) => d.accept(n++ ? '4321' : '1234');
+  await page.click('[data-journal-action="lock"]');
+  await waitFor(async () => (await page.textContent('#toast')).includes('do not match'), 5000, 'mismatch toast');
+  await sleep(400);
+  eq((await storedDrafts(page))[0].content, 'keep me readable');
+});
+
+test('phone width: every top button is reachable through More', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.click('#modeGrid [data-mode="note"]');
+  assert(!(await page.locator('#btnAccount').isVisible()), 'actions start closed');
+  await page.click('#btnMore');
+  for (const id of ['btnFocus', 'btnNight', 'btnNoBack', 'btnCopy', 'btnDownload', 'btnTools', 'btnAccount']) {
+    const box = await page.locator('#' + id).boundingBox();
+    assert(box && box.x >= 0 && box.x + box.width <= 360, id + ' is on screen');
+  }
+  await page.click('#btnDownload');
+  assert(await page.locator('[data-download="txt"]').isVisible(), 'download choices shown');
+  await page.click('#btnNight');
+  assert(!(await page.locator('#btnNight').isVisible()), 'menu closes after a choice');
+});
+
 /* ---------------- feature 8: letter tools ---------------- */
 
 test('letter: envelope preview, template, wax seal and print', async ({ page }) => {
