@@ -1,0 +1,15 @@
+{
+  "name": "clack",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Clack — a typewriter-style writing website for stories, scripts, journals, letters, poems and notes.",
+  "scripts": {
+    "start": "python -m http.server 5173",
+    "test:unit": "node --test tests/unit.test.js",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:samples": "node tests/samples.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

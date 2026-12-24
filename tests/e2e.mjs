@@ -1,0 +1,647 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { startStaticServer, ROOT } from './helpers.mjs';
+import { startMockSupabase } from './mock-supabase.mjs';
+import { launchBrowser, openApp as openAppIn, waitFor, signUpUi, newDraft, storedDrafts, assert, eq, sleep } from './harness.mjs';
+
+const srv = await startStaticServer();
+const cloud = await startMockSupabase();
+const cloudCfg = { url: cloud.url, key: cloud.key };
+const baseURL = srv.url;
+const browser = await launchBrowser();
+const ARTIFACTS = path.join(ROOT, 'tests', 'artifacts');
+fs.mkdirSync(ARTIFACTS, { recursive: true });
+
+const tests = [];
+function test(name, fn, opts) { tests.push({ name, fn, opts: opts || {} }); }
+const openApp = (opts = {}) => openAppIn(browser, baseURL, opts);
+
+/* ---------------- core ---------------- */
+
+test('welcome shows the six modes and starts a draft', async ({ page }) => {
+  eq(await page.locator('#modeGrid .mode-card').count(), 6, 'mode cards');
+  assert(await page.locator('#welcome').isVisible(), 'welcome visible');
+  await page.click('#modeGrid [data-mode="story"]');
+  assert(await page.locator('#paper').isVisible(), 'paper visible');
+  eq(await page.textContent('#modeBadge'), 'Story');
+  eq(await page.locator('#draftList .draft-item').count(), 1);
+  eq(await page.evaluate(() => document.body.dataset.mode), 'story');
+});
+
+test('typing saves locally and survives a reload', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'My Note');
+  await page.fill('#editor', 'Hello clack world');
+  eq(await page.textContent('#wordCount'), '3 words');
+  await sleep(500);
+  assert((await page.textContent('#statusSaved')).startsWith('Saved'), 'saved label');
+  const saved = await storedDrafts(page);
+  eq(saved.length, 1);
+  eq(saved[0].title, 'My Note');
+  eq(saved[0].content, 'Hello clack world');
+  await page.reload();
+  eq(await page.inputValue('#titleInput'), 'My Note');
+  eq(await page.inputValue('#editor'), 'Hello clack world');
+  eq(await page.textContent('#wordCount'), '3 words');
+});
+
+test('unsaved text survives an instant reload', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.click('#editor');
+  await page.keyboard.type('do not lose this');
+  await page.reload();
+  eq(await page.inputValue('#editor'), 'do not lose this');
+});
+
+test('lit keyboard, key sounds and margin bell work', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.evaluate(() => {
+    window.__lit = 0;
+    const el = document.querySelector('.key[data-key="a"]');
+    new MutationObserver(() => { if (el.classList.contains('lit')) window.__lit++; }).observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
+  await page.click('#editor');
+  await page.keyboard.type('a', { delay: 20 });
+  assert((await page.evaluate(() => window.__lit)) > 0, 'key a lights up');
+  const stats = await page.evaluate(() => ({ keys: window.ClackSound.stats.keys, bells: window.ClackSound.stats.bells, ready: window.ClackSound.isReady() }));
+  assert(stats.keys > 0, 'key sounds counted');
+  assert(stats.bells === 0, 'no bell before the margin');
+  await page.keyboard.type('b'.repeat(70), { delay: 2 });
+  assert((await page.evaluate(() => window.ClackSound.stats.bells)) >= 1, 'margin bell rings');
+  await page.click('#btnKeys');
+  assert(!(await page.locator('#keyboard').isVisible()), 'keyboard hides');
+  await page.click('#btnKeys');
+  assert(await page.locator('#keyboard').isVisible(), 'keyboard shows');
+});
+
+test('all six modes, multiple drafts, switching and deleting', async ({ page }) => {
+  const modes = ['story', 'script', 'journal', 'letter', 'poem', 'note'];
+  for (const m of modes) await newDraft(page, m);
+  eq(await page.locator('#draftList .draft-item').count(), 6);
+  const drafts = await storedDrafts(page);
+  eq(drafts.map((d) => d.mode).sort(), modes.slice().sort());
+  const firstId = drafts[0].id;
+  await page.locator(`.draft-item[data-id="${firstId}"]`).click();
+  eq(await page.evaluate(() => document.body.dataset.mode), 'story');
+  eq(await page.inputValue('#editor'), '');
+  // Delete the active draft.
+  page.__onDialog = async (d) => d.accept();
+  await page.locator(`.draft-item[data-id="${firstId}"] .di-del`).click();
+  eq(await page.locator('#draftList .draft-item').count(), 5);
+  const after = await storedDrafts(page);
+  eq(after.find((d) => d.id === firstId).deleted, true, 'delete is a tombstone');
+  await sleep(100);
+  await page.reload();
+  eq(await page.locator('#draftList .draft-item').count(), 5);
+});
+
+test('script Tab cycles line styles; other modes indent by two spaces', async ({ page }) => {
+  await newDraft(page, 'script');
+  await page.click('#editor');
+  await page.keyboard.type('MARA');
+  await page.keyboard.press('Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA');
+  await page.keyboard.press('Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\n' + ' '.repeat(10));
+  await page.keyboard.type('Hello there');
+  await page.keyboard.press('Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\n' + ' '.repeat(16) + '(Hello there)');
+  await page.keyboard.press('Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\nHELLO THERE TO:');
+  await page.keyboard.press('Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\nHELLO THERE');
+  await page.keyboard.press('Shift+Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\nHELLO THERE TO:');
+  await page.keyboard.press('Shift+Tab');
+  eq(await page.inputValue('#editor'), ' '.repeat(22) + 'MARA\n' + ' '.repeat(16) + '(HELLO THERE TO:)');
+
+  await newDraft(page, 'note');
+  await page.click('#editor');
+  await page.keyboard.type('ab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('cd');
+  eq(await page.inputValue('#editor'), 'ab  cd');
+});
+
+test('word goal can be set and shows progress', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  page.__onDialog = async (d) => d.accept('3');
+  await page.click('#goalChip');
+  eq(await page.textContent('#goalText'), '0 / 3 words');
+  await page.fill('#editor', 'one two three');
+  eq(await page.textContent('#goalText'), '3 / 3 words');
+  assert(await page.locator('#goalChip').evaluate((el) => el.classList.contains('done')), 'goal done');
+  assert((await page.textContent('#toast')).includes('Word goal reached'), 'goal toast');
+  eq((await storedDrafts(page))[0].goal, 3);
+});
+
+test('focus mode hides chrome and Esc exits', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'Focus text');
+  await page.click('#btnFocus');
+  assert(await page.evaluate(() => document.body.classList.contains('focus')), 'focus class');
+  assert(!(await page.locator('#sidebar').isVisible()), 'sidebar hidden');
+  assert(!(await page.locator('#topbar, .topbar').isVisible()), 'top bar hidden');
+  assert(await page.locator('#editor').isVisible(), 'editor visible');
+  assert(await page.locator('#btnExitFocus').isVisible(), 'exit button visible');
+  await page.keyboard.press('Escape');
+  assert(!(await page.evaluate(() => document.body.classList.contains('focus'))), 'focus off');
+  assert(await page.locator('#sidebar').isVisible(), 'sidebar back');
+});
+
+test('night mode toggles and persists', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.click('#btnNight');
+  eq(await page.evaluate(() => document.body.dataset.theme), 'night');
+  eq(await page.textContent('#btnNight'), 'Day');
+  await page.reload();
+  eq(await page.evaluate(() => document.body.dataset.theme), 'night');
+  await page.click('#btnNight');
+  eq(await page.evaluate(() => document.body.dataset.theme), 'day');
+});
+
+test('no-backspace mode blocks Backspace and Delete', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.click('#editor');
+  await page.keyboard.type('abc');
+  await page.click('#btnNoBack');
+  await page.click('#editor');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Delete');
+  eq(await page.inputValue('#editor'), 'abc');
+  assert((await page.textContent('#toast')).includes('No-backspace'), 'toast shown');
+  await page.click('#btnNoBack');
+  await page.click('#editor');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  eq(await page.inputValue('#editor'), 'ab');
+});
+
+test('copy puts the draft text on the clipboard', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'Copy this text.');
+  await page.click('#btnCopy');
+  await sleep(150);
+  eq(await page.evaluate(() => navigator.clipboard.readText()), 'Copy this text.');
+  assert((await page.textContent('#toast')).includes('Copied'), 'copy toast');
+});
+
+test('download TXT, Word and PDF', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Test Piece');
+  await page.fill('#editor', 'Line one <b>bold</b> & "quotes"\nLine two');
+
+  // TXT
+  await page.click('#btnDownload');
+  let [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-download="txt"]')]);
+  eq(dl.suggestedFilename(), 'Test Piece.txt');
+  let buf = fs.readFileSync(await dl.path());
+  let txt = buf.toString('utf8');
+  assert(txt.charCodeAt(0) === 0xFEFF, 'BOM present');
+  assert(txt.includes('Test Piece\r\n\r\nLine one <b>bold</b> & "quotes"\r\nLine two'), 'txt body');
+
+  // Word
+  await page.click('#btnDownload');
+  [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-download="word"]')]);
+  eq(dl.suggestedFilename(), 'Test Piece.doc');
+  let doc = fs.readFileSync(await dl.path(), 'utf8');
+  assert(doc.includes('urn:schemas-microsoft-com:office:word'), 'word namespace');
+  assert(doc.includes('Test Piece'), 'word title');
+  assert(doc.includes('Line one &lt;b&gt;bold&lt;/b&gt; &amp; &quot;quotes&quot;'), 'word escapes');
+
+  // PDF (print view)
+  await page.click('#btnDownload');
+  await page.click('[data-download="pdf"]');
+  await sleep(250);
+  eq(await page.evaluate(() => window.__prints), 1, 'print called once');
+  assert((await page.locator('#printRoot .print-title').textContent()) === 'Test Piece', 'print title');
+  assert((await page.locator('#printRoot .print-body').textContent()).includes('Line one <b>bold</b>'), 'print body');
+  const pdf = await page.pdf({ format: 'Letter', printBackground: true });
+  eq(pdf.subarray(0, 5).toString(), '%PDF-', 'valid pdf header');
+  assert(pdf.length > 1500, 'pdf has content');
+});
+
+test('old saved drafts load from a legacy storage key', async ({ page }) => {
+  eq(await page.inputValue('#titleInput'), 'Old Draft');
+  eq(await page.inputValue('#editor'), 'Saved by the first version.');
+  const saved = await storedDrafts(page);
+  eq(saved.length, 1);
+  eq(saved[0].id, 'legacy-1');
+});
+
+/* ---------------- feature 3: search ---------------- */
+
+test('search across drafts shows matches, snippets and opens the right draft', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Shopping list');
+  await page.fill('#editor', 'apples and bananas');
+  await newDraft(page, 'story');
+  await page.fill('#titleInput', 'The Sea');
+  await page.fill('#editor', 'banana bread at dawn');
+  await newDraft(page, 'poem');
+  await page.fill('#titleInput', 'Sea song');
+  await page.fill('#editor', 'the blue sea hums');
+  await sleep(400);
+
+  assert(await page.locator('#searchBox').isVisible(), 'search box visible');
+  await page.fill('#searchInput', 'sea');
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'two drafts match sea');
+  const titles = await page.locator('#draftList .di-title').allTextContents();
+  assert(titles.includes('The Sea') && titles.includes('Sea song'), 'titles listed');
+  assert((await page.locator('#draftList .di-snippet mark').first().textContent()).toLowerCase() === 'sea', 'snippet marked');
+  await page.locator('#draftList .draft-item', { hasText: 'The Sea' }).first().click();
+  eq(await page.inputValue('#titleInput'), 'The Sea');
+  eq(await page.inputValue('#editor'), 'banana bread at dawn');
+
+  await page.fill('#searchInput', 'banana');
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'two drafts match banana');
+  const storyMeta = await page.locator('#draftList .draft-item', { hasText: 'The Sea' }).locator('.di-meta').textContent();
+  assert(storyMeta.includes('1 match') && storyMeta.includes('Chapter 1'), 'story match shows chapter: ' + storyMeta);
+  await page.locator('#draftList .draft-item', { hasText: 'Shopping list' }).click();
+  eq(await page.inputValue('#editor'), 'apples and bananas');
+
+  await page.fill('#searchInput', 'zzz');
+  assert((await page.textContent('#draftList')).includes('No drafts match'), 'empty search message');
+  await page.fill('#searchInput', '');
+  eq(await page.locator('#draftList .draft-item').count(), 3, 'full list returns');
+});
+
+/* ---------------- feature 2: cloud sync ---------------- */
+
+test('cloud: account explains setup when cloud is not configured', async ({ page }) => {
+  await page.click('#btnAccount');
+  const text = await page.textContent('#modalBody');
+  assert(text.includes('not set up yet'), 'setup text');
+  assert(text.includes('js/config.js'), 'config hint');
+  eq(await page.textContent('#accountMini'), 'Local only · cloud sync is not set up');
+}, { noCloud: true });
+
+test('cloud: sign up, write, then sign in on a second device to get the draft', async ({ page }) => {
+  await signUpUi(page, 'alice@test.dev', 'secret123');
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Shared Draft');
+  await page.fill('#editor', 'Hello from device A');
+  await waitFor(() => cloud.state.drafts.size === 1, 9000, 'draft pushed');
+  const row = Array.from(cloud.state.drafts.values())[0];
+  eq(row.payload.title, 'Shared Draft');
+  eq(row.payload.content, 'Hello from device A');
+
+  const b = await openApp({ cloud: cloudCfg });
+  try {
+    await b.page.click('#btnAccount');
+    await b.page.fill('#authEmail', 'alice@test.dev');
+    await b.page.fill('#authPass', 'secret123');
+    await b.page.click('#authSignIn');
+    await waitFor(async () => (await b.page.locator('#draftList .draft-item').count()) === 1, 9000, 'draft on device B');
+    await b.page.locator('.draft-item').first().click();
+    eq(await b.page.inputValue('#titleInput'), 'Shared Draft');
+    eq(await b.page.inputValue('#editor'), 'Hello from device A');
+    if (b.errors.length) throw new Error(b.errors.join(' | '));
+  } finally { await b.context.close(); }
+});
+
+test('cloud: each user sees only their own drafts', async ({ page }) => {
+  await signUpUi(page, 'alice@test.dev', 'secret123');
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'Alice secret words');
+  await waitFor(() => cloud.state.drafts.size === 1, 9000, 'alice draft pushed');
+  const alice = cloud.state.users.get('alice@test.dev');
+
+  const b = await openApp({ cloud: cloudCfg });
+  try {
+    await signUpUi(b.page, 'bob@test.dev', 'secret456');
+    await waitFor(async () => (await b.page.textContent('#accountMini')).includes('Synced'), 9000, 'bob synced');
+    assert(await b.page.locator('#welcome').isVisible(), 'bob sees the welcome screen');
+    eq(await b.page.locator('#draftList .draft-item').count(), 0);
+    const stolen = await b.page.evaluate(async ({ url, aliceId }) => {
+      const auth = JSON.parse(localStorage.getItem('clack.v2.auth'));
+      const res = await fetch(url + '/rest/v1/drafts?user_id=eq.' + aliceId, { headers: { apikey: 'test-anon-key', Authorization: 'Bearer ' + auth.access_token } });
+      return res.json();
+    }, { url: cloudCfg.url, aliceId: alice.id });
+    eq(stolen.length, 0, 'bob cannot read alice rows');
+    const rejected = await b.page.evaluate(async ({ url, aliceId }) => {
+      const auth = JSON.parse(localStorage.getItem('clack.v2.auth'));
+      const res = await fetch(url + '/rest/v1/drafts?on_conflict=user_id,id', { method: 'POST', headers: { apikey: 'test-anon-key', Authorization: 'Bearer ' + auth.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify([{ user_id: aliceId, id: 'x', payload: {}, updated_at: new Date().toISOString(), deleted: false }]) });
+      return res.status;
+    }, { url: cloudCfg.url, aliceId: alice.id });
+    eq(rejected, 403, 'writing a row for another user is rejected');
+    if (b.errors.length) throw new Error(b.errors.join(' | '));
+  } finally { await b.context.close(); }
+});
+
+test('cloud: a failed sync keeps the text local and a retry pushes it', async ({ page }) => {
+  await signUpUi(page, 'carol@test.dev', 'secret123');
+  await page.click('#modeGrid [data-mode="note"]');
+  cloud.state.failWrites = true;
+  await page.fill('#editor', 'Kept locally');
+  await waitFor(async () => (await page.textContent('#accountMini')).includes('Sync problem'), 14000, 'sync error shown');
+  eq((await storedDrafts(page))[0].content, 'Kept locally');
+  eq(cloud.state.drafts.size, 0);
+  cloud.state.failWrites = false;
+  await page.click('#btnAccount');
+  await page.click('#acctSyncBtn');
+  await waitFor(() => cloud.state.drafts.size === 1, 8000, 'draft pushed after retry');
+  eq(Array.from(cloud.state.drafts.values())[0].payload.content, 'Kept locally');
+  await waitFor(async () => (await page.textContent('#acctStatus')).includes('Synced'), 8000, 'status synced');
+});
+
+test('cloud: newer edits and deletes move between devices', async ({ page }) => {
+  await signUpUi(page, 'dave@test.dev', 'secret123');
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Travels');
+  await page.fill('#editor', 'Version one');
+  await waitFor(() => cloud.state.drafts.size === 1, 9000, 'v1 pushed');
+
+  const b = await openApp({ cloud: cloudCfg });
+  try {
+    await b.page.click('#btnAccount');
+    await b.page.fill('#authEmail', 'dave@test.dev');
+    await b.page.fill('#authPass', 'secret123');
+    await b.page.click('#authSignIn');
+    await waitFor(async () => (await b.page.inputValue('#editor')) === 'Version one', 9000, 'device B has v1');
+
+    await b.page.fill('#editor', 'Version two from B');
+    await waitFor(() => {
+      const r = Array.from(cloud.state.drafts.values())[0];
+      return r && r.payload.content === 'Version two from B';
+    }, 9000, 'v2 pushed');
+
+    await page.click('#btnAccount');
+    await page.click('#acctSyncBtn');
+    await waitFor(async () => (await page.inputValue('#editor')) === 'Version two from B', 8000, 'device A gets v2');
+
+    b.page.__onDialog = async (d) => d.accept();
+    await b.page.locator('.draft-item .di-del').first().click();
+    await waitFor(() => {
+      const r = Array.from(cloud.state.drafts.values())[0];
+      return r && r.payload.deleted === true;
+    }, 9000, 'delete pushed');
+    await page.click('#acctSyncBtn');
+    await waitFor(async () => (await page.locator('#draftList .draft-item').count()) === 0, 8000, 'draft gone on A');
+    assert(await page.locator('#welcome').isVisible(), 'welcome back on A');
+    if (b.errors.length) throw new Error(b.errors.join(' | '));
+  } finally { await b.context.close(); }
+});
+
+/* ---------------- feature 4: ink, paper, sound ---------------- */
+
+test('look: ink colour, paper style, sound style and volume persist', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'Ink and paper');
+  await page.click('#btnLook');
+  assert(await page.locator('.swatch[data-ink="blue"]').isVisible(), 'ink options shown');
+  await page.click('.swatch[data-ink="blue"]');
+  eq(await page.evaluate(() => document.body.dataset.ink), 'blue');
+  eq(await page.evaluate(() => getComputedStyle(document.getElementById('editor')).color), 'rgb(31, 61, 116)', 'blue ink');
+  await page.click('.swatch[data-paper="lined"]');
+  eq(await page.evaluate(() => document.body.dataset.paper), 'lined');
+  assert((await page.evaluate(() => getComputedStyle(document.getElementById('editor')).backgroundImage)).includes('gradient'), 'lined paper lines');
+  await page.click('.swatch[data-paper="parchment"]');
+  eq(await page.evaluate(() => document.body.dataset.paper), 'parchment');
+  await page.click('[data-sound="heavy"]');
+  eq(await page.evaluate(() => window.ClackSound.getProfile()), 'heavy');
+  const before = await page.evaluate(() => window.ClackSound.stats.keys);
+  await page.click('#lookTest');
+  await sleep(150);
+  assert((await page.evaluate(() => window.ClackSound.stats.keys)) > before, 'test sound plays');
+  await page.locator('#lookVolume').fill('30');
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('clack.v2.prefs')).volume), 0.3);
+  await page.click('#modalClose');
+  await page.reload();
+  eq(await page.evaluate(() => document.body.dataset.ink), 'blue');
+  eq(await page.evaluate(() => document.body.dataset.paper), 'parchment');
+  eq(await page.evaluate(() => window.ClackSound.getProfile()), 'heavy');
+  eq(await page.evaluate(() => getComputedStyle(document.getElementById('editor')).color), 'rgb(31, 61, 116)');
+});
+
+/* ---------------- feature 5: story chapters and cards ---------------- */
+
+test('story: chapters add, switch, rename, delete and persist', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="story"]');
+  assert(await page.locator('#chapterBar').isVisible(), 'chapter bar visible');
+  eq(await page.locator('.chapter-tab[data-chapter-action="open"]').count(), 1);
+  await page.fill('#editor', 'Chapter one text');
+  await page.click('[data-chapter-action="add"]');
+  eq(await page.locator('.chapter-tab[data-chapter-action="open"]').count(), 2);
+  eq(await page.inputValue('#editor'), '');
+  await page.fill('#editor', 'Chapter two text');
+  await page.locator('.chapter-tab[data-chapter-action="open"]').first().click();
+  eq(await page.inputValue('#editor'), 'Chapter one text');
+  page.__onDialog = async (d) => d.accept('Opening');
+  await page.click('[data-chapter-action="rename"]');
+  eq(await page.locator('.chapter-tab[data-chapter-action="open"]').first().textContent(), 'Opening');
+  page.__onDialog = async (d) => d.accept();
+  await page.click('[data-chapter-action="delete"]');
+  eq(await page.locator('.chapter-tab[data-chapter-action="open"]').count(), 1);
+  eq(await page.inputValue('#editor'), 'Chapter two text');
+  await sleep(400);
+  await page.reload();
+  eq(await page.locator('.chapter-tab[data-chapter-action="open"]').count(), 1);
+  eq(await page.inputValue('#editor'), 'Chapter two text');
+});
+
+test('story: character and plot cards save and persist', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="story"]');
+  await page.click('#btnTools');
+  await page.click('[data-story-action="addChar"]');
+  await page.fill('[data-char-field="name"]', 'Mara');
+  await page.fill('[data-char-field="role"]', 'Keeper');
+  await page.fill('[data-char-field="notes"]', 'Afraid of the dark');
+  await page.click('[data-story-action="addPlot"]');
+  await page.fill('[data-plot-field="title"]', 'The lamp');
+  await page.fill('[data-plot-field="notes"]', 'She lights it at dawn');
+  await page.selectOption('[data-plot-field="status"]', 'draft');
+  await sleep(400);
+  let d = (await storedDrafts(page))[0];
+  eq(d.characters[0].name, 'Mara');
+  eq(d.characters[0].role, 'Keeper');
+  eq(d.characters[0].notes, 'Afraid of the dark');
+  eq(d.plots[0].title, 'The lamp');
+  eq(d.plots[0].status, 'draft');
+  eq(d.plots[0].notes, 'She lights it at dawn');
+  await page.reload();
+  await page.click('#btnTools');
+  eq(await page.inputValue('[data-char-field="name"]'), 'Mara');
+  eq(await page.inputValue('[data-plot-field="status"]'), 'draft');
+  await page.click('[data-story-action="delChar"]');
+  await sleep(150);
+  d = (await storedDrafts(page))[0];
+  eq(d.characters.length, 0);
+});
+
+/* ---------------- feature 6: script tools ---------------- */
+
+test('script: scene list, character list and click-to-insert', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="script"]');
+  const cue = ' '.repeat(22) + 'MARA';
+  const base = 'INT. CAFE - DAY\n\nMARA sits by the window.\n\n' + cue + '\n' + ' '.repeat(10) + 'One more page.\n\nEXT. STREET - NIGHT\n';
+  await page.fill('#editor', base);
+  await page.click('#btnTools');
+  eq(await page.locator('.scene-list li').count(), 2, 'two scenes');
+  assert((await page.locator('.scene-list').textContent()).includes('INT. CAFE - DAY'), 'scene text');
+  eq(await page.locator('#toolsBody .chip[data-insert-char="MARA"]').count(), 1, 'character chip in tools');
+  assert(await page.locator('#paperExtra .char-chip[data-insert-char="MARA"]').isVisible(), 'character chip on paper');
+  await page.click('#paperExtra .char-chip[data-insert-char="MARA"]');
+  eq(await page.inputValue('#editor'), base + cue + '\n', 'cue inserted from paper chip');
+  await page.click('#toolsBody .chip[data-insert-char="MARA"]');
+  eq(await page.inputValue('#editor'), base + cue + '\n' + cue + '\n', 'cue inserted from tools chip');
+});
+
+/* ---------------- feature 7: journal tools ---------------- */
+
+test('journal: mood, prompt, calendar and streak save', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="journal"]');
+  await page.fill('#titleInput', 'Today');
+  await page.fill('#editor', 'A quiet day by the sea.');
+  await page.click('#btnTools');
+  assert((await page.locator('.streak').textContent()).includes('1 day'), 'streak starts at one day');
+  await page.locator('[data-journal-action="mood"]').nth(1).click();
+  let d = (await storedDrafts(page))[0];
+  assert(d.journal && d.journal.mood.length > 0, 'mood saved');
+  eq(await page.locator('.chip[data-journal-action="mood"].active').count(), 1, 'mood highlighted');
+  eq(await page.locator('[data-journal-action="mood"].active').textContent(), d.journal.mood, 'active mood matches');
+  await page.click('[data-journal-action="newPrompt"]');
+  d = (await storedDrafts(page))[0];
+  assert(d.journal.prompt.length > 5, 'prompt saved');
+  eq(await page.locator('.prompt-text').textContent(), d.journal.prompt, 'prompt shown');
+  const before = d.journal.date;
+  await page.click('[data-journal-action="prevMonth"]');
+  d = (await storedDrafts(page))[0];
+  assert(d.journal.date !== before && d.journal.date.endsWith('-01'), 'month changed: ' + d.journal.date);
+  const cell = page.locator('.cal-cell[data-journal-action="pickDay"]').nth(9);
+  const day = await cell.getAttribute('data-day');
+  await cell.click();
+  d = (await storedDrafts(page))[0];
+  eq(d.journal.date, day, 'picked day saved');
+  eq(await page.locator('.cal-cell[data-day="' + day + '"].active').count(), 1, 'picked day highlighted');
+  assert(await page.locator('.cal-cell.has').count() >= 1, 'entry day marked on the calendar');
+});
+
+test('journal: passcode lock encrypts the text and unlock restores it', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="journal"]');
+  await page.fill('#titleInput', 'Private');
+  await page.fill('#editor', 'zebra secrets live here');
+  await page.click('#btnTools');
+  page.__onDialog = async (d) => d.accept('1234');
+  await page.click('[data-journal-action="lock"]');
+  await waitFor(async () => (await storedDrafts(page))[0].locked === true, 5000, 'draft locked');
+  let d = (await storedDrafts(page))[0];
+  assert(d.content.startsWith('enc:v1:'), 'content encrypted');
+  assert(!d.content.includes('zebra'), 'plain text not stored');
+  assert(await page.locator('#editor').isDisabled(), 'editor disabled while locked');
+  eq(await page.inputValue('#editor'), '');
+  assert((await page.textContent('#toolsBody')).includes('This entry is locked'), 'locked note in tools');
+  await page.fill('#searchInput', 'zebra');
+  assert((await page.textContent('#draftList')).includes('No drafts match'), 'locked entry not searchable');
+  await page.fill('#searchInput', '');
+  page.__onDialog = async (d) => d.accept('9999');
+  await page.click('[data-journal-action="unlock"]');
+  await waitFor(async () => (await page.textContent('#toast')).includes('Wrong passcode'), 5000, 'wrong passcode toast');
+  assert(await page.locator('#editor').isDisabled(), 'still locked after a wrong passcode');
+  await sleep(300);
+  await page.reload();
+  assert(await page.locator('#editor').isDisabled(), 'locked after reload');
+  eq((await storedDrafts(page))[0].locked, true);
+  await page.click('#btnTools');
+  page.__onDialog = async (d) => d.accept('1234');
+  await page.click('[data-journal-action="unlock"]');
+  await waitFor(async () => (await page.inputValue('#editor')) === 'zebra secrets live here', 8000, 'unlocked text');
+  d = (await storedDrafts(page))[0];
+  eq(d.locked, false);
+  eq(d.content, 'zebra secrets live here');
+});
+
+/* ---------------- feature 8: letter tools ---------------- */
+
+test('letter: envelope preview, template, wax seal and print', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="letter"]');
+  await page.click('#btnTools');
+  await page.fill('[data-letter-field="from"]', 'Ada');
+  await page.fill('[data-letter-field="to"]', 'Bob');
+  await page.fill('[data-letter-field="address"]', '1 Long Road\nTown');
+  eq(await page.locator('.env-to').textContent(), 'Bob');
+  assert((await page.locator('.env-addr').textContent()).includes('Town'), 'address preview');
+  await page.click('[data-letter-action="template"][data-tpl="friendly"]');
+  const body = await page.inputValue('#editor');
+  assert(body.startsWith('Dear Bob,') && body.endsWith('Ada'), 'template filled: ' + body);
+  await page.click('[data-letter-action="seal"]');
+  eq(await page.locator('.seal-status').textContent(), 'Sealed');
+  await sleep(400);
+  let d = (await storedDrafts(page))[0];
+  eq(d.letter.from, 'Ada');
+  eq(d.letter.sealed, true);
+  await page.reload();
+  await page.click('#btnTools');
+  eq(await page.inputValue('[data-letter-field="to"]'), 'Bob');
+  eq(await page.locator('.seal-status').textContent(), 'Sealed');
+  await page.click('#btnDownload');
+  await page.click('[data-download="pdf"]');
+  await sleep(250);
+  eq(await page.locator('#printRoot .wax-seal').count(), 1, 'seal in print view');
+  await page.click('[data-letter-action="seal"]');
+  eq(await page.locator('.seal-status').textContent(), 'Not sealed');
+});
+
+/* ---------------- feature 9: poem tools ---------------- */
+
+test('poem: live syllable counts and rhyme finder', async ({ page }) => {
+  page.__rhymeOffline = false;
+  await page.route('https://api.datamuse.com/**', (route) => {
+    if (page.__rhymeOffline) return route.abort();
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify([{ word: 'said' }, { word: 'bed' }]) });
+  });
+  await page.click('#modeGrid [data-mode="poem"]');
+  await page.click('#btnTools');
+  await page.fill('#editor', 'Roses are red\nViolets are blue');
+  const summary = await page.locator('#paperExtra .syll-summary').textContent();
+  assert(/^Syllables: \d+ · 2 lines$/.test(summary), 'paper syllable summary: ' + summary);
+  const total = await page.locator('#poemSyllTotal').textContent();
+  assert(/^\d+ total · 2 lines$/.test(total), 'tools syllable total: ' + total);
+  const expected = await page.evaluate(() => window.ClackLogic.countSyllables('Roses are red\nViolets are blue'));
+  assert(summary.includes('Syllables: ' + expected), 'count matches logic: ' + summary + ' vs ' + expected);
+  await page.fill('#rhymeWord', 'red');
+  await page.click('[data-poem-action="rhyme"]');
+  await waitFor(async () => (await page.locator('#rhymeResults .chip').count()) === 2, 4000, 'rhyme results');
+  const before = await page.inputValue('#editor');
+  await page.click('#rhymeResults .chip[data-insert-char="bed"]');
+  eq(await page.inputValue('#editor'), before + 'bed ', 'rhyme word inserted');
+  assert((await page.locator('#poemSyllTotal').textContent()).endsWith('2 lines'), 'tools panel stays live');
+  page.__rhymeOffline = true;
+  await page.fill('#rhymeWord', 'moon');
+  await page.click('[data-poem-action="rhyme"]');
+  await waitFor(async () => (await page.locator('#rhymeResults').textContent()).includes('Offline'), 4000, 'offline fallback');
+});
+
+/* ---------------- runner ---------------- */
+
+let failed = 0;
+const only = process.env.TEST_ONLY || '';
+for (let i = 0; i < tests.length; i++) {
+  const t = tests[i];
+  if (only && !t.name.includes(only)) continue;
+
+  cloud.reset();
+  const init = t.name.startsWith('old saved drafts')
+    ? () => {
+        localStorage.setItem('clack.drafts', JSON.stringify([
+          { id: 'legacy-1', title: 'Old Draft', text: 'Saved by the first version.', mode: 'note', updated: 1690000000 }
+        ]));
+      }
+    : null;
+  const { context, page, errors } = await openApp({ init, cloud: t.opts.noCloud ? null : cloudCfg });
+  try {
+    await t.fn({ page, context, errors });
+    if (errors.length) throw new Error(errors.join(' | '));
+    console.log('  ok  ' + t.name);
+  } catch (e) {
+    failed++;
+    console.log(' FAIL ' + t.name + '\n      ' + String(e && e.message ? e.message : e).split('\n')[0]);
+    try { await page.screenshot({ path: path.join(ARTIFACTS, 'fail-' + i + '.png'), fullPage: false }); } catch (err) {}
+  }
+  await context.close();
+}
+await browser.close();
+srv.server.close();
+console.log(failed ? `\n${failed} of ${tests.length} failed` : `\nAll ${tests.length} tests passed`);
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#241e19">
+  <meta name="description" content="Clack — a typewriter-style writing website for stories, scripts, journals, letters, poems and notes.">
+  <title>Clack — typewriter writing</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23241e19'/%3E%3Ctext x='16' y='23' font-family='Courier New,monospace' font-size='20' font-weight='700' text-anchor='middle' fill='%23f0b45a'%3EC%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-theme="day" data-mode="note" data-ink="black" data-paper="cream">
+  <header class="topbar">
+    <button class="icon-btn" id="btnSidebar" aria-label="Show drafts" title="Drafts">☰</button>
+    <div class="brand" title="Clack">Clack<span>.</span></div>
+    <div class="topbar-info">
+      <span class="mode-badge" id="modeBadge">Note</span>
+      <button class="goal-chip" id="goalChip" title="Click to change the word goal">
+        <span id="goalText">0 / 300 words</span>
+        <span class="goal-bar"><i id="goalFill"></i></span>
+      </button>
+    </div>
+    <nav class="top-actions" aria-label="Writing tools">
+      <button class="pill" id="btnFocus" title="Focus mode: hides everything but the page">Focus</button>
+      <button class="pill" id="btnNight" title="Night mode">Night</button>
+      <button class="pill" id="btnNoBack" title="Block Backspace and Delete">No ⌫</button>
+      <button class="pill" id="btnCopy" title="Copy all text">Copy</button>
+      <div class="menu-wrap">
+        <button class="pill" id="btnDownload" aria-haspopup="true" aria-expanded="false" title="Download this draft">Download ▾</button>
+        <div class="menu" id="downloadMenu" hidden>
+          <button data-download="pdf">PDF <small>.pdf</small></button>
+          <button data-download="word">Word <small>.doc</small></button>
+          <button data-download="txt">Text <small>.txt</small></button>
+        </div>
+      </div>
+      <button class="pill" id="btnTools" title="Tools for this writing mode">Tools</button>
+      <button class="pill" id="btnAccount" title="Account and cloud sync">Account</button>
+    </nav>
+  </header>
+
+  <div class="workspace">
+    <div class="backdrop" id="backdrop"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Drafts">
+      <div class="new-draft">
+        <select id="newMode" aria-label="Mode for the new draft"></select>
+        <button class="btn-primary" id="btnNew" title="Create a new draft">+ New</button>
+      </div>
+      <div class="search-box" id="searchBox" hidden>
+        <input id="searchInput" type="search" placeholder="Search all drafts" autocomplete="off" aria-label="Search all drafts">
+      </div>
+      <div class="list" id="draftList"></div>
+      <div class="sidebar-foot" id="accountMini">Local only · saved on this device</div>
+    </aside>
+
+    <main class="desk" id="desk">
+      <section class="welcome" id="welcome" hidden>
+        <div class="welcome-card">
+          <div class="welcome-icon">⌨</div>
+          <h1>What will you write today?</h1>
+          <p>Pick a mode to start a new draft. Clack saves every word on this device.</p>
+          <div class="mode-grid" id="modeGrid"></div>
+        </div>
+      </section>
+
+      <article class="paper" id="paper" hidden>
+        <div class="paper-head">
+          <input class="title-input" id="titleInput" placeholder="Untitled" maxlength="120" aria-label="Draft title">
+          <div class="paper-meta" id="paperMeta"></div>
+        </div>
+        <div id="chapterBar" class="chapter-bar" hidden></div>
+        <textarea class="editor" id="editor" spellcheck="true" autocomplete="off" autocapitalize="sentences" aria-label="Draft text"></textarea>
+        <div class="paper-extra" id="paperExtra"></div>
+        <div class="paper-foot">
+          <span id="statusSaved">All changes saved</span>
+          <span class="dot">·</span>
+          <span id="wordCount">0 words</span>
+          <span class="foot-toggles">
+            <button class="mini" id="btnKeys" title="Typewriter keyboard on or off" aria-pressed="true">Keys</button>
+            <button class="mini" id="btnSound" title="Typewriter sounds on or off" aria-pressed="true">Sound</button>
+            <button class="mini" id="btnBell" title="Margin bell on or off" aria-pressed="true">Bell</button>
+            <button class="mini" id="btnLook" title="Ink, paper and sound style">Look</button>
+          </span>
+        </div>
+      </article>
+
+      <div class="keyboard" id="keyboard" aria-hidden="true">
+        <div class="kb-carriage">
+          <div class="kb-carriage-move" id="kbCarriage">
+            <div class="kb-paper"></div>
+            <div class="kb-roller"></div>
+          </div>
+          <div class="kb-bell" id="kbBell"></div>
+        </div>
+        <div class="kb-plate">
+          <div class="kb-keys" id="kbKeys"></div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="tools-panel" id="toolsPanel" aria-label="Mode tools">
+      <div class="tools-head">
+        <h2 id="toolsTitle">Tools</h2>
+        <button class="icon-btn" id="btnCloseTools" aria-label="Close tools">×</button>
+      </div>
+      <div class="tools-body" id="toolsBody"></div>
+    </aside>
+  </div>
+
+  <button class="exit-focus" id="btnExitFocus" hidden>Exit focus (Esc)</button>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h2 id="modalTitle"></h2>
+        <button class="icon-btn" id="modalClose" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="printRoot" aria-hidden="true"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/logic.js"></script>
+  <script src="js/script.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/sound.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/cloud.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

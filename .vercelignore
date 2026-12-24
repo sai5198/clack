@@ -1,0 +1,9 @@
+.git
+.vercel
+.freebuff
+node_modules
+tests
+supabase
+package.json
+package-lock.json
+README.md
