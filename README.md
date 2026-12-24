@@ -60,12 +60,14 @@ npm install
 npm run test:unit     # pure logic tests, node --test
 npm run test:e2e      # browser tests, Playwright with installed Chrome
 npm run test:samples  # every feature with a real sample for each mode
+npm run test:live     # main features on the deployed site
 ```
 
 - Unit tests: `tests/unit.test.js`.
 - Browser tests: `tests/e2e.mjs`. It starts a local static server and a mock Supabase, then runs real Chrome headless against `http://127.0.0.1`. The mock accounts use `@test.dev` emails.
 - Sample tests: `tests/samples.mjs`. It uses one sample note, story, script, journal entry, letter, poem and cloud sync, and checks the typewriter keyboard motion and sounds.
-- Both browser runners share their helpers from `tests/harness.mjs`.
+- Live check: `tests/live.mjs`. It runs real Chrome headless against the deployed site `https://clack-fawn.vercel.app` and checks typing, local save after reload, the old-typewriter keyboard, copy, and TXT, Word and PDF export. Check another deploy with `npm run test:live -- https://your-site.example`.
+- All browser runners share their helpers from `tests/harness.mjs`.
 - Set `TEST_ONLY="part of a test name"` to run one browser test.
 - Screenshots for a visual check: `node tests/screenshots.mjs` (saved to `tests/artifacts`, not committed).
 
