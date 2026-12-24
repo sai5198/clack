@@ -9,7 +9,7 @@ A typewriter-style writing website. It works offline in the browser and can sync
 - **Writing tools:** word goal, multiple drafts, search, copy, download as TXT, Word or PDF (scripts print with screenplay layout).
 - **Story:** chapters (add, switch, rename, delete), character cards, plot cards.
 - **Script:** Tab cycles Action → Character → Dialogue → Parenthetical → Transition. The Tools panel lists scenes and characters. Click a character name to insert it as a cue.
-- **Journal:** mood, daily prompt, calendar, writing streak. A passcode lock encrypts the entry (AES-GCM via Web Crypto). Locked entries stay out of search and are stored as `enc:v1:...` text.
+- **Journal:** mood, daily prompt, calendar, writing streak. A passcode lock encrypts the entry (AES-GCM via Web Crypto). Unlock opens it read-only; Remove lock makes it editable again. Locked entries stay out of search and are stored as `enc:v1:...` text.
 - **Letter:** four templates, envelope preview (from, to, address), wax seal. The seal prints on the PDF.
 - **Poem:** live syllable count per line in the Tools panel and on the page, plus a rhyme finder (Datamuse API, with an offline message).
 - **Saving:** local first (`localStorage`), then sync. Old drafts from the first version (`clack.drafts`) are imported on first load.

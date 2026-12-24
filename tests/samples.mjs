@@ -316,7 +316,7 @@ test('journal sample: mood, prompt, calendar, streak, lock and unlock', async ({
   const before = d.journal.date;
   await page.click('[data-journal-action="prevMonth"]');
   d = (await storedDrafts(page))[0];
-  assert(d.journal.date !== before && d.journal.date.endsWith('-01'), 'month changed: ' + d.journal.date);
+  eq(d.journal.date, before, 'browsing months keeps the entry date');
   const cell = page.locator('.cal-cell[data-journal-action="pickDay"]').nth(9);
   const day = await cell.getAttribute('data-day');
   await cell.click();
@@ -349,8 +349,12 @@ test('journal sample: mood, prompt, calendar, streak, lock and unlock', async ({
   await page.click('[data-journal-action="unlock"]');
   await waitFor(async () => (await page.inputValue('#editor')) === entry, 8000, 'unlocked text');
   d = (await storedDrafts(page))[0];
-  eq(d.locked, false, 'unlocked in storage');
-  eq(d.content, entry, 'plain text back');
+  eq(d.locked, true, 'still locked in storage while reading');
+  assert(d.content.startsWith('enc:v1:'), 'still encrypted while reading');
+  assert(await page.locator('#editor').evaluate((el) => el.readOnly), 'reading is read-only');
+  await page.click('[data-journal-action="removeLock"]');
+  await waitFor(async () => (await storedDrafts(page))[0].locked === false, 8000, 'lock removed');
+  eq((await storedDrafts(page))[0].content, entry, 'plain text back');
 });
 
 /* ---------------- sample 6: letter ---------------- */

@@ -92,6 +92,11 @@
     return d;
   }
 
+  /* What is left of a deleted draft: enough to sync the delete, none of the writing. */
+  function tombstone(d) {
+    return { id: d.id, title: '', mode: d.mode, createdAt: d.createdAt, updatedAt: d.updatedAt, goal: d.goal, content: '', deleted: true, locked: false };
+  }
+
   function normalizeDraft(raw) {
     const d = (raw && typeof raw === 'object') ? raw : {};
     const now = Date.now();
@@ -131,7 +136,7 @@
     if (d.journal && typeof d.journal === 'object') {
       out.journal = Object.assign({ date: '', mood: '', prompt: '' }, d.journal);
     }
-    return out;
+    return out.deleted ? tombstone(out) : out;
   }
 
   /* Best-effort import of drafts saved by older versions of the app. */
@@ -187,6 +192,24 @@
     });
     merged.sort(function (a, b) { return (a.updatedAt || 0) - (b.updatedAt || 0); });
     return { merged: merged, toPush: toPush };
+  }
+
+  /* Take drafts saved by another tab. The newer updatedAt wins; ties keep ours. */
+  function mergeNewer(current, stored) {
+    const drafts = (current || []).slice();
+    const pos = new Map();
+    drafts.forEach(function (d, i) { pos.set(d.id, i); });
+    const changed = [];
+    (stored || []).forEach(function (raw) {
+      if (!raw || !raw.id) return;
+      const i = pos.get(raw.id);
+      if (i !== undefined && (raw.updatedAt || 0) <= (drafts[i].updatedAt || 0)) return;
+      const d = normalizeDraft(raw);
+      if (i === undefined) { pos.set(d.id, drafts.length); drafts.push(d); }
+      else drafts[i] = d;
+      changed.push(d.id);
+    });
+    return { drafts: drafts, changed: changed };
   }
 
   /* Search across drafts. Returns hits with a small snippet around the first match. */
@@ -398,7 +421,7 @@
     MODES: MODES, MODE_INFO: MODE_INFO, PLACEHOLDERS: PLACEHOLDERS,
     uid: uid, escapeHtml: escapeHtml, wordCount: wordCount,
     dayKey: dayKey, prettyDay: prettyDay, timeAgo: timeAgo,
-    newDraft: newDraft, normalizeDraft: normalizeDraft, fromLegacy: fromLegacy, mergeDrafts: mergeDrafts,
+    newDraft: newDraft, mergeNewer: mergeNewer, tombstone: tombstone, normalizeDraft: normalizeDraft, fromLegacy: fromLegacy, mergeDrafts: mergeDrafts,
     BACKUP_VERSION: BACKUP_VERSION, buildBackup: buildBackup, parseBackup: parseBackup, mergeRestore: mergeRestore,
     searchDrafts: searchDrafts, highlightHtml: highlightHtml,
     chapterList: chapterList, draftBody: draftBody, draftWordCount: draftWordCount, displayTitle: displayTitle,

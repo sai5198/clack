@@ -508,7 +508,7 @@ test('journal: mood, prompt, calendar and streak save', async ({ page }) => {
   const before = d.journal.date;
   await page.click('[data-journal-action="prevMonth"]');
   d = (await storedDrafts(page))[0];
-  assert(d.journal.date !== before && d.journal.date.endsWith('-01'), 'month changed: ' + d.journal.date);
+  eq(d.journal.date, before, 'browsing months keeps the entry date');
   const cell = page.locator('.cal-cell[data-journal-action="pickDay"]').nth(9);
   const day = await cell.getAttribute('data-day');
   await cell.click();
@@ -548,8 +548,51 @@ test('journal: passcode lock encrypts the text and unlock restores it', async ({
   await page.click('[data-journal-action="unlock"]');
   await waitFor(async () => (await page.inputValue('#editor')) === 'zebra secrets live here', 8000, 'unlocked text');
   d = (await storedDrafts(page))[0];
-  eq(d.locked, false);
-  eq(d.content, 'zebra secrets live here');
+  eq(d.locked, true, 'still locked in storage while reading');
+  assert(d.content.startsWith('enc:v1:'), 'still encrypted while reading');
+  assert(await page.locator('#editor').evaluate((el) => el.readOnly), 'reading is read-only');
+  await page.click('[data-journal-action="removeLock"]');
+  await waitFor(async () => (await storedDrafts(page))[0].locked === false, 8000, 'lock removed');
+  eq((await storedDrafts(page))[0].content, 'zebra secrets live here', 'plain text back');
+});
+
+test('letter: a template asks before replacing written text', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="letter"]');
+  await page.fill('#editor', 'my own words');
+  await page.click('#btnTools');
+  page.__onDialog = async (d) => d.dismiss();
+  await page.click('[data-letter-action="template"][data-tpl="formal"]');
+  eq(await page.inputValue('#editor'), 'my own words');
+  page.__onDialog = async (d) => d.accept();
+  await page.click('[data-letter-action="template"][data-tpl="formal"]');
+  assert((await page.inputValue('#editor')).startsWith('Dear'), 'replaced after confirming');
+});
+
+test('two tabs keep each other\'s drafts', async ({ page, context }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'tab one');
+  await sleep(500);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.selectOption('#newMode', 'note');
+  await other.click('#btnNew');
+  await other.fill('#editor', 'tab two');
+  await sleep(500);
+  await page.fill('#editor', 'tab one again');
+  await sleep(500);
+  const texts = (await storedDrafts(page)).map((d) => d.content).sort();
+  eq(texts.join('|'), 'tab one again|tab two');
+});
+
+test('a deleted draft keeps none of its text', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#editor', 'remove me completely');
+  await sleep(500);
+  page.__onDialog = async (d) => d.accept();
+  await page.click('.draft-item [data-del]', { force: true });
+  const raw = await page.evaluate(() => localStorage.getItem('clack.v2.drafts'));
+  assert(!raw.includes('remove me completely'), 'text removed from storage');
+  assert(raw.includes('"deleted":true'), 'delete still recorded');
 });
 
 /* ---------------- feature 8: letter tools ---------------- */
