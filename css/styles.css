@@ -229,7 +229,12 @@ body[data-theme="night"] .btn { background: #2b251f; border-color: rgba(255,255,
 
 /* ---------- exit focus, toast, modal ---------- */
 .exit-focus { position: fixed; bottom: 12px; right: 12px; z-index: 6; }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #241e19; color: #f0e6d2; padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 10; }
+.toast-wrap { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: 92vw; z-index: 10; }
+.toast-wrap[hidden], .toast-action[hidden] { display: none; }
+.toast { background: #241e19; color: #f0e6d2; padding: 8px 14px; border-radius: 8px; font-size: 13px; }
+.toast-action { background: #f0b45a; color: #241e19; border: none; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; flex: none; }
+.toast-action:hover { background: #ffd08a; }
+.toast-action:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 20; }
 .modal-backdrop[hidden] { display: none; }
 .modal { background: #f5efe2; border-radius: 12px; width: min(480px, 92vw); max-height: 80vh; overflow: auto; padding: 16px; }

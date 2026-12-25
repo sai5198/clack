@@ -7,6 +7,7 @@ A typewriter-style writing website. It works offline in the browser and can sync
 - **Six modes:** Story, Script, Journal, Letter, Poem, Note.
 - **Typewriter feel:** old-typewriter key sounds (strike, return and bell), margin bell, vintage on-screen keyboard with round keys, a moving carriage and a ringing bell, ink colours, paper styles, night mode, focus mode, no-backspace mode.
 - **Writing tools:** word goal, multiple drafts, search, copy, download as TXT, Word or PDF (scripts print with screenplay layout).
+- **Undo delete:** after you delete a draft, the message shows an **Undo** button for 8 seconds. Undo brings the draft back with its text, chapters, tools and lock state. No backup file is needed. At delete, the text is removed from storage, so after 8 seconds or a reload the delete is final; use Backup and Restore to recover an older copy.
 - **Story:** chapters (add, switch, rename, delete), character cards, plot cards.
 - **Script:** Tab cycles Action → Character → Dialogue → Parenthetical → Transition. The Tools panel lists scenes and characters. Click a character name to insert it as a cue.
 - **Journal:** mood, daily prompt, calendar, writing streak. A passcode lock encrypts the entry (AES-GCM via Web Crypto). Unlock opens it read-only; Remove lock makes it editable again. Locked entries stay out of search and are stored as `enc:v1:...` text.
@@ -67,7 +68,7 @@ npm run test:live     # main features on the deployed site
 - Unit tests: `tests/unit.test.js`.
 - Browser tests: `tests/e2e.mjs`. It starts a local static server and a mock Supabase, then runs real Chrome headless against `http://127.0.0.1`. The mock accounts use `@test.dev` emails.
 - Sample tests: `tests/samples.mjs`. It uses one sample note, story, script, journal entry, letter, poem and cloud sync, and checks the typewriter keyboard motion and sounds.
-- Live check: `tests/live.mjs`. It runs real Chrome headless against the deployed site `https://clack-fawn.vercel.app` and checks typing, local save after reload, the old-typewriter keyboard, copy, TXT, Word and PDF export, and backup and restore in a new browser. Check another deploy with `npm run test:live -- https://your-site.example`.
+- Live check: `tests/live.mjs`. It runs real Chrome headless against the deployed site `https://clack-fawn.vercel.app` and checks typing, local save after reload, the old-typewriter keyboard, copy, TXT, Word and PDF export, undo delete, and backup and restore in a new browser. Check another deploy with `npm run test:live -- https://your-site.example`.
 - All browser runners share their helpers from `tests/harness.mjs`.
 - Set `TEST_ONLY="part of a test name"` to run one browser test.
 - Screenshots for a visual check: `node tests/screenshots.mjs` (saved to `tests/artifacts`, not committed).

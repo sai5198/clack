@@ -306,3 +306,33 @@ test('mergeRestore adds missing drafts, updates older ones and keeps newer local
   assert.equal(back.drafts[0].title, 'Beta');
   assert.ok(back.drafts[0].updatedAt > 500, 'brought-back draft gets a time newer than the delete: ' + back.drafts[0].updatedAt);
 });
+
+/* ---------- undo delete ---------- */
+
+test('restoreDeletedDraft puts an in-memory copy back in place of the tombstone', function () {
+  const live = { id: 'a', title: 'Alpha', mode: 'note', content: 'hello', updatedAt: 100, createdAt: 50, deleted: false };
+  const copy = { id: 'b', title: 'Beta', mode: 'story', content: '', updatedAt: 500, createdAt: 60, deleted: false, chapters: [{ id: 'c1', title: 'One', content: 'chapter one' }] };
+  const tomb = { id: 'b', title: '', mode: 'story', content: '', createdAt: 60, updatedAt: 600, deleted: true, locked: false };
+  const drafts = [live, tomb];
+  assert.equal(L.restoreDeletedDraft(drafts, null, 1000), null, 'no copy gives null');
+  assert.equal(L.restoreDeletedDraft(drafts, { title: 'No id' }, 1000), null, 'copy without id gives null');
+  const back = L.restoreDeletedDraft(drafts, copy, 1000);
+  assert.equal(drafts.length, 2, 'no extra draft');
+  assert.equal(drafts[1], back, 'same place in the list');
+  assert.equal(back.deleted, false);
+  assert.equal(back.title, 'Beta');
+  assert.equal(back.chapters[0].content, 'chapter one', 'story chapters stay');
+  assert.equal(back.updatedAt, 1000, 'restored time is newer than the tombstone');
+  assert.equal(copy.deleted, false, 'the kept copy is not changed');
+  assert.notEqual(back, copy, 'the restored draft is a copy');
+  assert.equal(live.title, 'Alpha', 'other drafts stay');
+
+  const lone = [];
+  const oldCopy = { id: 'c', mode: 'note', content: 'x', updatedAt: 9000, deleted: false };
+  const added = L.restoreDeletedDraft(lone, oldCopy, 1000);
+  assert.equal(lone.length, 1, 'a copy with no tombstone is added back');
+  assert.equal(added.updatedAt, 9001, 'restored time is always newer than the copy');
+
+  const later = L.restoreDeletedDraft([{ id: 'd', content: '', updatedAt: 5000, deleted: true }], { id: 'd', content: 'x', updatedAt: 100, deleted: false }, 1000);
+  assert.equal(later.updatedAt, 5001, 'restored time is newer than the tombstone');
+});

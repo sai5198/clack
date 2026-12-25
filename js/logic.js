@@ -417,12 +417,29 @@
     return { drafts: merged, added: added, updated: updated, skipped: skipped };
   }
 
+  /* Bring a deleted draft back from the copy kept in memory for the short
+   * undo. Deleted drafts are stored without their text. The draft goes back
+   * in the same place, with a time newer than the delete, so cloud sync and
+   * restore keep it. */
+  function restoreDeletedDraft(drafts, copy, now) {
+    if (!copy || typeof copy !== 'object' || Array.isArray(copy) || typeof copy.id !== 'string' || !copy.id) return null;
+    const list = drafts || [];
+    const back = JSON.parse(JSON.stringify(copy));
+    back.deleted = false;
+    const i = list.findIndex(function (x) { return x && x.id === back.id; });
+    const old = i >= 0 ? list[i] : null;
+    back.updatedAt = Math.max(now || Date.now(), (copy.updatedAt || 0) + 1, ((old && old.updatedAt) || 0) + 1);
+    if (i >= 0) list[i] = back; else list.push(back);
+    return back;
+  }
+
   return {
     MODES: MODES, MODE_INFO: MODE_INFO, PLACEHOLDERS: PLACEHOLDERS,
     uid: uid, escapeHtml: escapeHtml, wordCount: wordCount,
     dayKey: dayKey, prettyDay: prettyDay, timeAgo: timeAgo,
     newDraft: newDraft, mergeNewer: mergeNewer, tombstone: tombstone, normalizeDraft: normalizeDraft, fromLegacy: fromLegacy, mergeDrafts: mergeDrafts,
     BACKUP_VERSION: BACKUP_VERSION, buildBackup: buildBackup, parseBackup: parseBackup, mergeRestore: mergeRestore,
+    restoreDeletedDraft: restoreDeletedDraft,
     searchDrafts: searchDrafts, highlightHtml: highlightHtml,
     chapterList: chapterList, draftBody: draftBody, draftWordCount: draftWordCount, displayTitle: displayTitle,
     syllableCount: syllableCount, countSyllables: countSyllables, syllableCountWord: syllableCountWord, streakDays: streakDays

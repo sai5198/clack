@@ -182,6 +182,27 @@ test('backup saves all drafts to a JSON file and restore brings them back in a n
   } finally { await other.context.close(); }
 });
 
+test('undo brings a deleted draft back without a backup file', async ({ page }) => {
+  await openNote(page, TITLE, TEXT);
+  await newDraft(page, 'note');
+  await page.fill('#titleInput', 'Undo note');
+  await page.fill('#editor', 'bring me back');
+  await waitFor(async () => (await page.textContent('#statusSaved')).startsWith('Saved'), 5000, 'saved label');
+  page.__onDialog = async (d) => d.accept();
+  await page.locator('#draftList .draft-item', { hasText: 'Undo note' }).locator('.di-del').click();
+  await waitFor(async () => await page.locator('#toastUndo').isVisible(), 3000, 'Undo button');
+  eq(await page.locator('#toastUndo').textContent(), 'Undo', 'Undo label');
+  await page.click('#toastUndo');
+  await waitFor(async () => (await page.locator('#draftList .draft-item').count()) === 2, 4000, 'two drafts after undo');
+  eq(await page.inputValue('#titleInput'), 'Undo note', 'restored draft is open');
+  eq(await page.inputValue('#editor'), 'bring me back', 'restored text');
+  const saved = await storedDrafts(page);
+  eq(saved.find((d) => d.title === 'Undo note').deleted, false, 'draft is live again');
+  eq(saved.length, 2, 'both drafts are stored');
+  await page.reload();
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'draft stays after reload');
+});
+
 /* ---------------- runner ---------------- */
 
 let failed = 0;

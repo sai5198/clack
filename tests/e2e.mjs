@@ -95,6 +95,65 @@ test('all six modes, multiple drafts, switching and deleting', async ({ page }) 
   eq(await page.locator('#draftList .draft-item').count(), 5);
 });
 
+test('delete offers Undo and brings the draft back with its text', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="story"]');
+  await page.fill('#titleInput', 'Keep this tale');
+  await page.fill('#editor', 'Chapter one words');
+  await newDraft(page, 'note');
+  await page.fill('#titleInput', 'Second note');
+  await page.fill('#editor', 'note text');
+  await sleep(450);
+  const secondId = (await storedDrafts(page)).find((d) => d.title === 'Second note').id;
+
+  /* Cancel the delete: nothing changes and no Undo is offered. */
+  page.__onDialog = async (d) => d.dismiss();
+  await page.locator('#draftList .draft-item', { hasText: 'Second note' }).locator('.di-del').click();
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'cancelled delete keeps the draft');
+  assert(!(await page.locator('#toastUndo').isVisible()), 'no Undo without a delete');
+
+  /* Delete the open draft, then press Undo with the keyboard. */
+  let asked = '';
+  page.__onDialog = async (d) => { asked = d.message(); await d.accept(); };
+  await page.locator('#draftList .draft-item', { hasText: 'Second note' }).locator('.di-del').click();
+  assert(asked.includes('You can undo'), 'delete dialog says it can be undone: ' + asked);
+  eq(await page.locator('#draftList .draft-item').count(), 1, 'draft removed from the list');
+  eq(await page.textContent('#toast'), 'Draft deleted.', 'delete message');
+  const rawAfterDelete = await page.evaluate(() => localStorage.getItem('clack.v2.drafts'));
+  assert(!rawAfterDelete.includes('note text'), 'deleted text is removed from storage');
+  assert(await page.locator('#toastUndo').isVisible(), 'Undo button is shown');
+  eq(await page.locator('#toastUndo').textContent(), 'Undo', 'Undo label');
+  const deletedAt = (await storedDrafts(page)).find((d) => d.id === secondId).updatedAt;
+  await sleep(30);
+  await page.focus('#toastUndo');
+  await page.keyboard.press('Enter');
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'draft is back in the list');
+  eq(await page.inputValue('#titleInput'), 'Second note', 'restored draft opens again');
+  eq(await page.inputValue('#editor'), 'note text', 'restored text');
+  let saved = await storedDrafts(page);
+  let back = saved.find((d) => d.id === secondId);
+  eq(back.deleted, false, 'draft is live again');
+  assert(back.updatedAt > deletedAt, 'restored time is newer than the delete');
+  assert(!(await page.locator('#toastUndo').isVisible()), 'Undo button hides after use');
+  eq(await page.textContent('#toast'), 'Draft restored.', 'restored message');
+
+  /* Delete a draft that is not open, then undo: the open draft stays. */
+  await page.locator('#draftList .draft-item', { hasText: 'Keep this tale' }).click();
+  page.__onDialog = async (d) => d.accept();
+  await page.locator('#draftList .draft-item', { hasText: 'Second note' }).locator('.di-del').click();
+  eq(await page.locator('#draftList .draft-item').count(), 1, 'other draft removed');
+  await page.click('#toastUndo');
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'other draft is back');
+  eq(await page.inputValue('#titleInput'), 'Keep this tale', 'open draft stays open');
+  eq(await page.inputValue('#editor'), 'Chapter one words', 'open draft text stays');
+
+  await page.reload();
+  eq(await page.locator('#draftList .draft-item').count(), 2, 'both drafts stay after reload');
+  saved = await storedDrafts(page);
+  back = saved.find((d) => d.id === secondId);
+  eq(back.deleted, false, 'restored draft stays live after reload');
+  eq(back.content, 'note text', 'restored text stays after reload');
+});
+
 test('script Tab cycles line styles; other modes indent by two spaces', async ({ page }) => {
   await newDraft(page, 'script');
   await page.click('#editor');

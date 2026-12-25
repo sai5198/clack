@@ -27,8 +27,11 @@
     toolsOpen: false,
     keyEls: {},
     calView: null,
-    reading: null
+    reading: null,
+    undoDelete: null
   };
+  const UNDO_DELETE_MS = 8000;
+  let undoTimer = null;
 
   /* Hooks and registries that later features use. */
   let onSaved = null;
@@ -466,13 +469,16 @@
   function deleteDraft(id) {
     const d = state.drafts.find(function (x) { return x.id === id && !x.deleted; });
     if (!d) return;
-    const ok = window.confirm('Delete "' + L.displayTitle(d) + '"? This cannot be undone.');
+    const ok = window.confirm('Delete "' + L.displayTitle(d) + '"? You can undo this for a few seconds.');
     if (!ok) return;
+    const wasActive = state.activeId === id;
+    /* Keep the draft in memory only for the short undo. Storage gets a tombstone with no text. */
+    const copy = JSON.parse(JSON.stringify(d));
     d.deleted = true;
     d.updatedAt = Date.now();
     state.drafts[state.drafts.indexOf(d)] = L.tombstone(d);
     state.reading = null;
-    if (state.activeId === id) {
+    if (wasActive) {
       state.activeId = null;
       const next = visibleDrafts().sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0];
       if (next) openDraft(next.id);
@@ -480,7 +486,31 @@
     saveNow();
     renderList();
     if (!activeDraft()) renderAll();
-    toast('Draft deleted.');
+    const entry = { id: id, wasActive: wasActive, copy: copy };
+    state.undoDelete = entry;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(function () {
+      if (state.undoDelete === entry) state.undoDelete = null;
+    }, UNDO_DELETE_MS);
+    toast('Draft deleted.', UNDO_DELETE_MS, { label: 'Undo', onClick: undoDelete });
+  }
+
+  function undoDelete() {
+    const entry = state.undoDelete;
+    clearTimeout(undoTimer);
+    undoTimer = null;
+    state.undoDelete = null;
+    if (!entry) return;
+    const d = L.restoreDeletedDraft(state.drafts, entry.copy, Date.now());
+    if (!d) { toast('Nothing to undo.'); return; }
+    saveNow();
+    if (entry.wasActive) {
+      openDraft(d.id);
+    } else {
+      renderList();
+      if (!activeDraft()) renderAll();
+    }
+    toast('Draft restored.');
   }
 
   function editGoal() {
@@ -712,12 +742,25 @@
 
   /* ---------- toast and modal ---------- */
   let toastTimer = null;
-  function toast(msg, ms) {
-    const el = $('toast');
-    el.textContent = msg;
-    el.hidden = false;
+  let toastAction = null;
+  function toast(msg, ms, action) {
+    const btn = $('toastUndo');
+    $('toast').textContent = msg;
+    $('toastWrap').hidden = false;
+    if (action && action.label) {
+      btn.textContent = action.label;
+      btn.hidden = false;
+      toastAction = action;
+    } else {
+      btn.hidden = true;
+      toastAction = null;
+    }
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; }, ms || 2400);
+    toastTimer = setTimeout(function () {
+      $('toastWrap').hidden = true;
+      btn.hidden = true;
+      toastAction = null;
+    }, ms || 2400);
   }
   function openModal(title, html) {
     $('modalTitle').textContent = title;
@@ -946,6 +989,11 @@
     $('btnBackup').addEventListener('click', exportBackup);
     $('btnRestore').addEventListener('click', function () { $('backupFile').click(); });
     $('backupFile').addEventListener('change', onBackupFileChosen);
+    $('toastUndo').addEventListener('click', function () {
+      const a = toastAction;
+      toastAction = null;
+      if (a && a.onClick) a.onClick();
+    });
     $('btnDownload').addEventListener('click', function (e) { e.stopPropagation(); toggleMenu(); });
     $('downloadMenu').addEventListener('click', function (e) {
       const b = e.target.closest('[data-download]');
