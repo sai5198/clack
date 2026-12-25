@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './helpers.mjs';
-import { launchBrowser, openApp, waitFor, storedDrafts, download, assert, eq, sleep } from './harness.mjs';
+import { launchBrowser, openApp, waitFor, newDraft, storedDrafts, download, assert, eq, sleep } from './harness.mjs';
 
 const LIVE = String(process.env.LIVE_URL || process.argv[2] || 'https://clack-fawn.vercel.app').replace(/\/+$/, '');
 if (!/^https?:\/\//.test(LIVE)) {
