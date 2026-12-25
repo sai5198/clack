@@ -715,6 +715,19 @@ test('phone width: every top button is reachable through More', async ({ page })
   assert(!(await page.locator('#btnNight').isVisible()), 'menu closes after a choice');
 });
 
+test('phone: the welcome machine fits on screen without scrolling', async ({ page }) => {
+  for (const [width, height] of [[390, 844], [360, 740], [375, 667], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    const fit = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollHeight - window.innerHeight,
+      kb: document.getElementById('keyboard').getBoundingClientRect().bottom,
+      win: window.innerHeight
+    }));
+    assert(fit.scroll <= 0, width + 'x' + height + ' welcome page does not scroll: ' + fit.scroll);
+    assert(fit.kb <= fit.win, width + 'x' + height + ' keyboard is on screen: ' + Math.round(fit.kb) + ' > ' + fit.win);
+  }
+});
+
 test('phone: buttons are at least 44px and the editor text is 16px', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.click('#modeGrid [data-mode="story"]');
