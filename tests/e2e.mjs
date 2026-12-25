@@ -826,6 +826,96 @@ test('poem: live syllable counts and rhyme finder', async ({ page }) => {
   await waitFor(async () => (await page.locator('#rhymeResults').textContent()).includes('Offline'), 4000, 'offline fallback');
 });
 
+/* ---------------- pages ---------------- */
+
+test('pages: a full sheet flies to the side tab and a new sheet feeds in', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Long note');
+  const cap = await page.evaluate(() => {
+    const ta = document.getElementById('editor');
+    return Math.floor(ta.clientHeight / parseFloat(getComputedStyle(ta).lineHeight));
+  });
+  assert(cap >= 8, 'a sheet holds at least 8 lines: ' + cap);
+  const lines = [];
+  for (let i = 1; i <= cap + 3; i++) lines.push('Line ' + i + ' of a long note');
+  const firstPage = lines.slice(0, cap).join('\n');
+  await page.fill('#editor', firstPage);
+  assert(!(await page.locator('#pagesTab').isVisible()), 'one sheet: no side tab yet');
+  await page.focus('#editor');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.page-fly', { timeout: 1500 });
+  eq(await page.inputValue('#editor'), '', 'the next sheet is blank');
+  assert(await page.locator('#pagesTab').isVisible(), 'side tab shows after the first sheet');
+  eq(await page.textContent('#pagesTabCount'), '2', 'two pages');
+  await page.keyboard.type('Second page words');
+  eq(await page.inputValue('#editor'), 'Second page words', 'typing goes on the new sheet');
+  await waitFor(async () => (await page.locator('.page-fly').count()) === 0, 2500, 'the flying sheet lands');
+  await sleep(450);
+  let saved = (await storedDrafts(page))[0];
+  eq(saved.content, firstPage + '\nSecond page words', 'the draft keeps all text');
+  eq(await page.textContent('#wordCount'), (cap * 6 + 3) + ' words', 'words count all pages');
+
+  await page.click('#pagesTab');
+  assert(await page.locator('#pagesDrawer').isVisible(), 'page list opens');
+  eq(await page.locator('#pagesList .page-item').count(), 2, 'two pages in the list');
+  const first = await page.locator('#pagesList .page-item').nth(0).textContent();
+  assert(first.includes('Page 1') && first.includes('Line 1 of a long note'), 'first page in the list: ' + first);
+  const second = await page.locator('#pagesList .page-item').nth(1).textContent();
+  assert(second.includes('in machine') && second.includes('Second page words'), 'current page marked: ' + second);
+  await page.locator('#pagesList .page-item').nth(0).click();
+  eq(await page.inputValue('#editor'), firstPage, 'the first sheet comes back to the machine');
+  eq(await page.locator('#pagesList .page-item.active').getAttribute('data-page'), '0', 'first page is active');
+  await page.locator('#pagesList .page-item').nth(1).click();
+  eq(await page.inputValue('#editor'), 'Second page words', 'the second sheet goes back in');
+  await page.keyboard.press('Escape');
+  assert(!(await page.locator('#pagesDrawer').isVisible()), 'Esc closes the page list');
+
+  /* A big paste fills several sheets and keeps every line. */
+  await newDraft(page, 'note');
+  const many = [];
+  for (let i = 1; i <= cap * 3 + 5; i++) many.push('Pasted line ' + i);
+  await page.fill('#editor', many.join('\n'));
+  await waitFor(async () => parseInt(await page.textContent('#pagesTabCount'), 10) >= 3, 2500, 'paste makes three pages');
+  await sleep(450);
+  saved = (await storedDrafts(page)).find((d) => d.content.startsWith('Pasted line 1'));
+  eq(saved.content, many.join('\n'), 'the big paste keeps all text');
+  const lastPage = many[cap * 3] + '\n' + many.slice(cap * 3 + 1).join('\n');
+  eq(await page.inputValue('#editor'), lastPage, 'the last sheet holds the rest');
+
+  await page.reload();
+  assert(await page.locator('#pagesTab').isVisible(), 'pages stay after a reload');
+  assert(parseInt(await page.textContent('#pagesTabCount'), 10) >= 3, 'pages are counted again after reload');
+  eq(await page.inputValue('#editor'), lastPage, 'the last sheet is in the machine after reload');
+  await page.click('#pagesTab');
+  await page.locator('#pagesList .page-item').nth(0).click();
+  eq(await page.inputValue('#editor'), many.slice(0, cap).join('\n'), 'the first sheet is there after reload');
+});
+
+test('phone: the pages tab and page list work on a small screen', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.click('#modeGrid [data-mode="note"]');
+  const cap = await page.evaluate(() => {
+    const ta = document.getElementById('editor');
+    return Math.floor(ta.clientHeight / parseFloat(getComputedStyle(ta).lineHeight));
+  });
+  const lines = [];
+  for (let i = 1; i <= cap + 2; i++) lines.push('Phone line ' + i);
+  await page.fill('#editor', lines.join('\n'));
+  await waitFor(async () => await page.locator('#pagesTab').isVisible(), 2500, 'pages tab shows on the phone');
+  const tab = await page.locator('#pagesTab').boundingBox();
+  assert(tab && tab.x >= 0 && tab.x + tab.width <= 360 && tab.y >= 0 && tab.y + tab.height <= 740, 'pages tab is on screen: ' + JSON.stringify(tab));
+  assert(tab.height >= 44, 'pages tab is easy to tap: ' + Math.round(tab.height));
+  await page.click('#pagesTab');
+  eq(await page.locator('#pagesList .page-item').count(), 2, 'two pages on the phone');
+  const item = await page.locator('#pagesList .page-item').nth(0).boundingBox();
+  assert(item && item.x >= 0 && item.x + item.width <= 360 && item.height >= 44, 'page item is on screen and easy to tap');
+  await page.locator('#pagesList .page-item').nth(0).click();
+  eq(await page.inputValue('#editor'), lines.slice(0, cap).join('\n'), 'the first page opens on the phone');
+  await page.click('#btnClosePages');
+  assert(!(await page.locator('#pagesDrawer').isVisible()), 'close button hides the page list');
+});
+
 /* ---------------- backup and restore ---------------- */
 
 test('backup exports all drafts to one JSON file and restore brings them back on a new browser', async ({ page }) => {

@@ -23,6 +23,9 @@
     saveTimer: null,
     lastLineLen: 0,
     lastReachedId: null,
+    pages: [],
+    pageIndex: 0,
+    pagesOpen: false,
     searchQuery: '',
     toolsOpen: false,
     keyEls: {},
@@ -99,6 +102,10 @@
       $('paper').hidden = true;
       $('welcome').hidden = false;
       document.body.classList.add('no-draft');
+      state.pages = [];
+      state.pageIndex = 0;
+      state.pagesOpen = false;
+      renderPagesUI();
       renderGoal();
       renderTools();
       return;
@@ -127,20 +134,24 @@
       ta.disabled = false;
       ta.readOnly = true;
       ta.value = state.reading.text;
+      showUnpaged(ta);
     } else if (d.locked) {
       ta.value = '';
       ta.disabled = true;
       ta.placeholder = 'Locked entry. Use Tools → Unlock.';
+      showUnpaged(ta);
     } else {
       ta.disabled = false;
       ta.value = currentText(d);
+      paginateEditor(ta);
     }
-    resizeEditor();
     updateMeta();
     renderChapterBar(d);
     refreshExtras(d);
     updateCounts();
     updateSavedLabel();
+    state.pagesOpen = false;
+    renderPagesUI();
     state.lastLineLen = lineLengthAt(ta.value, ta.value.length);
     state.lastReachedId = L.draftWordCount(d) >= (d.goal || 300) ? d.id : null;
     if (onDraftOpened) onDraftOpened(d);
@@ -264,10 +275,200 @@
     onEditorInput();
   }
 
+  /* ---------- pages: one sheet at a time; a full sheet flies to the side tab ---------- */
   function resizeEditor() {
     const ta = $('editor');
+    ta.style.height = '';
+    ta.scrollTop = 0;
+  }
+  /* Locked journal entries grow with their text; they are not split into pages. */
+  function showUnpaged(ta) {
+    state.pages = [{ text: ta.value, sep: '' }];
+    state.pageIndex = 0;
     ta.style.height = 'auto';
     ta.style.height = Math.max(ta.scrollHeight, 300) + 'px';
+  }
+  /* Put text into the editor and read back if it fits the fixed sheet. */
+  function pageFits(ta, text) {
+    ta.value = text;
+    return ta.scrollHeight <= ta.clientHeight + 1;
+  }
+  function pagesFullText(pages) {
+    let out = '';
+    for (let i = 0; i < pages.length; i++) out += pages[i].text + (i < pages.length - 1 ? pages[i].sep : '');
+    return out;
+  }
+  /* Find where the sheet ends in text, starting at pos. Breaks after a line, or
+   * at a word in one very long line. sep is the newline that sits between the
+   * sheets ('' when a long line continues on the next sheet). */
+  function nextPageCut(ta, text, pos) {
+    if (pageFits(ta, text.slice(pos))) return { end: text.length, sep: '', all: true };
+    let lo = pos + 1, hi = text.length - 1, best = pos;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (pageFits(ta, text.slice(pos, mid))) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    if (best <= pos) best = Math.min(text.length, pos + 1);
+    if (best >= text.length) return { end: text.length, sep: '', all: true };
+    if (text.charAt(best) === '\n') return { end: best, sep: '\n' };
+    const nl = text.lastIndexOf('\n', best - 1);
+    if (nl > pos) return { end: nl, sep: '\n' };
+    const sp = text.lastIndexOf(' ', best - 1);
+    if (sp >= pos) return { end: sp + 1, sep: '' };
+    return { end: best, sep: '' };
+  }
+  function paginateText(ta, full) {
+    full = String(full == null ? '' : full);
+    if (!full) return [{ text: '', sep: '' }];
+    const pages = [];
+    let pos = 0, guard = 0;
+    while (pos < full.length && guard++ < 5000) {
+      const cut = nextPageCut(ta, full, pos);
+      if (cut.all) { pages.push({ text: full.slice(pos), sep: '' }); break; }
+      pages.push({ text: full.slice(pos, cut.end), sep: cut.sep });
+      pos = cut.sep === '\n' ? cut.end + 1 : cut.end;
+    }
+    if (!pages.length) pages.push({ text: '', sep: '' });
+    return pages;
+  }
+  function paginateEditor(ta) {
+    resizeEditor();
+    state.pages = paginateText(ta, ta.value);
+    state.pageIndex = state.pages.length - 1;
+    ta.value = state.pages[state.pageIndex].text;
+    ta.scrollTop = 0;
+  }
+  /* After a keystroke: keep the text on the sheet, or move full sheets to the stack. */
+  function applyPageEdit(d, ta) {
+    if (!state.pages.length) { state.pages = [{ text: '', sep: '' }]; state.pageIndex = 0; }
+    let idx = Math.max(0, Math.min(state.pageIndex, state.pages.length - 1));
+    state.pages[idx].text = ta.value;
+    const caretAtEnd = ta.selectionStart >= ta.value.length;
+    let ejectedText = null;
+    let guard = 0;
+    while (guard++ < 500 && !pageFits(ta, state.pages[idx].text)) {
+      const cur = state.pages[idx];
+      const cut = nextPageCut(ta, cur.text, 0);
+      if (cut.all) break;
+      const tail = cur.text.slice(cut.sep === '\n' ? cut.end + 1 : cut.end);
+      const oldNext = state.pages[idx + 1] || null;
+      const done = { text: cur.text.slice(0, cut.end), sep: cut.sep };
+      const nextPage = oldNext
+        ? { text: tail + cur.sep + oldNext.text, sep: oldNext.sep }
+        : { text: tail, sep: '' };
+      state.pages[idx] = done;
+      state.pages[idx + 1] = nextPage;
+      idx += 1;
+      state.pageIndex = idx;
+      if (ejectedText === null) ejectedText = done;
+    }
+    const cur = state.pages[idx] || { text: '', sep: '' };
+    setCurrentText(d, pagesFullText(state.pages));
+    if (ejectedText !== null) {
+      ta.value = cur.text;
+      const pos = caretAtEnd ? cur.text.length : 0;
+      try { ta.setSelectionRange(pos, pos); } catch (e) {}
+      ta.scrollTop = 0;
+      state.lastLineLen = lineLengthAt(ta.value, ta.selectionStart);
+      renderPagesUI();
+      flyPageToTab(d, ejectedText);
+      const paper = $('paper');
+      if (paper) pulseClass(paper, 'fresh', 420);
+    }
+  }
+  function pageSnippet(text) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    return t ? (t.length > 46 ? t.slice(0, 44) + '…' : t) : '(blank page)';
+  }
+  function renderPagesUI() {
+    const d = activeDraft();
+    const tab = $('pagesTab'), drawer = $('pagesDrawer'), list = $('pagesList');
+    if (!tab || !drawer || !list) return;
+    const count = state.pages.length;
+    const show = !!d && !d.locked && count > 1;
+    if (!show) state.pagesOpen = false;
+    tab.hidden = !show;
+    $('pagesTabCount').textContent = String(count);
+    tab.setAttribute('aria-expanded', String(!!state.pagesOpen));
+    tab.setAttribute('aria-label', 'Pages in this draft: ' + count + '. Open the page list.');
+    drawer.hidden = !(show && state.pagesOpen);
+    if (drawer.hidden) { list.innerHTML = ''; return; }
+    list.innerHTML = state.pages.map(function (p, i) {
+      const on = i === state.pageIndex;
+      return '<button type="button" class="page-item' + (on ? ' active' : '') + '" data-page="' + i + '"' + (on ? ' aria-current="true"' : '') + '>' +
+        '<span class="page-mini" aria-hidden="true"></span>' +
+        '<span class="page-info"><span class="page-num">Page ' + (i + 1) + (on ? ' · in machine' : '') + '</span>' +
+        '<span class="page-snippet">' + L.escapeHtml(pageSnippet(p.text)) + '</span></span></button>';
+    }).join('');
+  }
+  function setPagesOpen(open) {
+    state.pagesOpen = !!open;
+    renderPagesUI();
+  }
+  function openPage(i) {
+    const d = activeDraft(); if (!d || d.locked) return;
+    i = Math.max(0, Math.min(state.pages.length - 1, i));
+    if (i === state.pageIndex) return;
+    flushSave();
+    state.pageIndex = i;
+    const ta = $('editor');
+    ta.value = state.pages[i].text;
+    ta.scrollTop = 0;
+    if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+      try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
+    }
+    const paper = $('paper');
+    if (paper) pulseClass(paper, 'fresh', 420);
+    renderPagesUI();
+  }
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+  /* The finished sheet lifts out of the platen and flies to the side tab. */
+  function flyPageToTab(d, page) {
+    const paper = $('paper'), tab = $('pagesTab');
+    if (!paper || !tab || tab.hidden) return;
+    if (reducedMotion()) { pulseClass(tab, 'bump', 460); return; }
+    const rect = paper.getBoundingClientRect();
+    const tr = tab.getBoundingClientRect();
+    if (!rect.width || !rect.height || !tr.width) return;
+    const fly = document.createElement('div');
+    fly.className = 'page-fly';
+    fly.setAttribute('aria-hidden', 'true');
+    const head = document.createElement('div');
+    head.className = 'fly-head';
+    head.textContent = (d.title || '').trim() || L.MODE_INFO[d.mode].label;
+    const body = document.createElement('div');
+    body.className = 'fly-body';
+    body.textContent = page.text;
+    fly.appendChild(head);
+    fly.appendChild(body);
+    fly.style.left = rect.left + 'px';
+    fly.style.top = rect.top + 'px';
+    fly.style.width = rect.width + 'px';
+    fly.style.height = rect.height + 'px';
+    document.body.appendChild(fly);
+    const dx = (tr.left + tr.width / 2) - (rect.left + rect.width / 2);
+    const dy = (tr.top + tr.height / 2) - (rect.top + rect.height / 2);
+    const scale = Math.max(0.1, Math.min(0.2, (tr.width * 1.2) / rect.width));
+    let finished = false;
+    const finish = function () {
+      if (finished) return;
+      finished = true;
+      if (fly.parentNode) fly.remove();
+      pulseClass(tab, 'bump', 460);
+    };
+    if (fly.animate) {
+      const anim = fly.animate([
+        { transform: 'translate(0px, 0px) scale(1) rotate(0deg)', opacity: 1 },
+        { offset: 0.18, transform: 'translate(0px, -26px) scale(1.01) rotate(-1.2deg)', opacity: 1 },
+        { transform: 'translate(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px) scale(' + scale.toFixed(3) + ') rotate(7deg)', opacity: 0 }
+      ], { duration: 720, easing: 'cubic-bezier(.45, .05, .25, 1)', fill: 'forwards' });
+      anim.onfinish = finish;
+      anim.oncancel = finish;
+    }
+    setTimeout(finish, 1100);
   }
 
   function renderSearchResults() {
@@ -539,9 +740,8 @@
     const d = activeDraft(); if (!d) return;
     if (d.locked) return;
     const ta = $('editor');
-    setCurrentText(d, ta.value);
+    applyPageEdit(d, ta);
     touch(d);
-    resizeEditor();
     updateCounts();
     const len = lineLengthAt(ta.value, ta.selectionStart);
     if (state.lastLineLen < state.prefs.margin && len >= state.prefs.margin) Sound.bell();
@@ -745,6 +945,7 @@
     if (document.body.classList.contains('more-open')) { setMore(false); return; }
     if (state.toolsOpen) { state.toolsOpen = false; renderTools(); return; }
     if (document.body.classList.contains('sidebar-open')) { document.body.classList.remove('sidebar-open'); return; }
+    if (state.pagesOpen) { setPagesOpen(false); return; }
     if (state.prefs.focus) setPref('focus', false);
   }
 
@@ -976,6 +1177,12 @@
       if (e.key === 'Escape') { $('searchInput').value = ''; state.searchQuery = ''; renderList(); }
     });
 
+    $('pagesTab').addEventListener('click', function () { setPagesOpen(!state.pagesOpen); });
+    $('btnClosePages').addEventListener('click', function () { setPagesOpen(false); });
+    $('pagesList').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-page]');
+      if (b) openPage(parseInt(b.dataset.page, 10));
+    });
     $('titleInput').addEventListener('input', onTitleInput);
     $('editor').addEventListener('input', onEditorInput);
     $('editor').addEventListener('keydown', onEditorKeyDown);
@@ -1013,6 +1220,8 @@
       if (!e.target.closest('.menu-wrap')) closeMenus();
       if (e.target.closest('#btnMore')) setMore(!document.body.classList.contains('more-open'));
       else if (!e.target.closest('#topActions') || e.target.closest('button')) setMore(false);
+      /* A click on a page item redraws the list, so the target can be detached. */
+      if (state.pagesOpen && e.target.isConnected && !e.target.closest('#pagesDrawer') && !e.target.closest('#pagesTab')) setPagesOpen(false);
     });
     $('btnTools').addEventListener('click', function () {
       state.toolsOpen = !state.toolsOpen;

@@ -14,6 +14,7 @@ A typewriter-style writing website. It works offline in the browser and can sync
 - **Letter:** four templates, envelope preview (from, to, address), wax seal. The seal prints on the PDF.
 - **Poem:** live syllable count per line in the Tools panel and on the page, plus a rhyme finder (Datamuse API, with an offline message).
 - **Phones and tablets:** buttons and fields are at least 44px tall so they are easy to tap. The editor and other text fields use 16px text, so Android browsers do not zoom the page when you type. On small screens the welcome sheet is shorter, so the whole machine fits without scrolling.
+- **Pages:** the sheet is one page tall, like a Word page. When a page is full, it lifts out of the typewriter and flies to the **Pages** tab on the right side. A new sheet feeds in for the next text. Click the tab to see every page and bring any page back into the machine. All text stays in the draft, so copy, download, search and backup still see every page.
 - **Saving:** local first (`localStorage`), then sync. Old drafts from the first version (`clack.drafts`) are imported on first load.
 - **Backup and restore:** the **Backup** button in the sidebar saves all drafts to one JSON file (`clack-backup-YYYY-MM-DD.json`). The **Restore** button loads that file back. Restore keeps drafts on this device, adds missing drafts, and updates a draft only when the backup copy is newer. Locked journal entries stay encrypted in the backup and still need their passcode.
 

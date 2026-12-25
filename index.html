@@ -110,6 +110,17 @@
         <div class="kb-brand">Clack</div>
       </div>
       </div>
+      <button class="pages-tab" id="pagesTab" type="button" hidden aria-expanded="false" aria-controls="pagesDrawer" title="Pages in this draft">
+        <span class="pages-tab-count" id="pagesTabCount">0</span>
+        <span class="pages-tab-label">Pages</span>
+      </button>
+      <aside class="pages-drawer" id="pagesDrawer" aria-label="Pages" hidden>
+        <div class="pages-drawer-head">
+          <h2>Pages</h2>
+          <button class="icon-btn" id="btnClosePages" type="button" aria-label="Close pages">×</button>
+        </div>
+        <div class="pages-list" id="pagesList"></div>
+      </aside>
     </main>
 
     <aside class="tools-panel" id="toolsPanel" aria-label="Mode tools">
