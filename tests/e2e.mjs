@@ -715,6 +715,43 @@ test('phone width: every top button is reachable through More', async ({ page })
   assert(!(await page.locator('#btnNight').isVisible()), 'menu closes after a choice');
 });
 
+test('phone: buttons are at least 44px and the editor text is 16px', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.click('#modeGrid [data-mode="story"]');
+  await page.fill('#editor', 'Tap test');
+  const tooSmall = (sel) => page.evaluate((s) => {
+    const out = [];
+    for (const el of document.querySelectorAll(s)) {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      if (r.width < 43.5 || r.height < 43.5) out.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+    }
+    return out;
+  }, sel);
+  eq(await page.evaluate(() => getComputedStyle(document.getElementById('editor')).fontSize), '16px', 'editor text is 16px');
+  eq(await tooSmall('.paper-foot button, .chapter-bar button'), [], 'sheet buttons are 44px');
+  eq(await tooSmall('#btnSidebar, #btnMore, #goalChip'), [], 'top bar buttons are 44px');
+  await page.click('#btnMore');
+  eq(await tooSmall('#topActions button:not([hidden])'), [], 'More menu items are 44px');
+  const bar = await page.locator('.topbar').boundingBox();
+  const actions = await page.locator('#topActions').boundingBox();
+  assert(actions.y >= bar.y + bar.height - 1, 'More menu opens below the top bar');
+  await page.click('#btnDownload');
+  eq(await tooSmall('#downloadMenu button'), [], 'Download choices are 44px');
+  await page.click('#btnMore');
+  await page.click('#btnSidebar');
+  eq(await tooSmall('.sidebar button, .sidebar select, .sidebar input:not([type="file"]), .sidebar .draft-item'), [], 'sidebar controls are 44px');
+  await page.click('#btnSidebar');
+  await page.click('#btnMore');
+  await page.click('#btnTools');
+  eq(await tooSmall('#toolsPanel button, #toolsPanel input, #toolsPanel select, #toolsPanel textarea'), [], 'Tools panel controls are 44px');
+  await page.click('#btnCloseTools');
+  await page.click('#btnLook');
+  eq(await tooSmall('.modal button, .modal input'), [], 'Look dialog controls are 44px');
+});
+
 /* ---------------- feature 8: letter tools ---------------- */
 
 test('letter: envelope preview, template, wax seal and print', async ({ page }) => {
