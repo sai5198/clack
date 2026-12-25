@@ -651,28 +651,36 @@
     el['_' + cls + 'Timer'] = setTimeout(function () { el.classList.remove(cls); }, ms);
   }
 
-  /* The typewriter carriage steps right with each key and returns on Enter. */
+  /* The carriage carries the sheet: both step left with each key and return on Enter. */
   let kbShift = 0;
-  const KB_SHIFT_STEP = 2.4;
-  const KB_SHIFT_MAX = 56;
+  const KB_SHIFT_STEP = 1.5;
+  const KB_SHIFT_MAX = 28;
   function kbStrike(k) {
-    const kb = $('keyboard'), car = $('kbCarriage');
+    const kb = $('keyboard'), car = $('kbCarriage'), sheet = $('paper');
     if (!kb || !car) return;
     if (k === 'enter') {
-      if (kbShift > 0) {
-        car.style.setProperty('--kb-from', kbShift.toFixed(1) + 'px');
+      if (kbShift < 0) {
+        const from = kbShift.toFixed(1) + 'px';
+        car.style.setProperty('--kb-from', from);
         pulseClass(car, 'returning', 420);
+        if (sheet) {
+          sheet.style.setProperty('--kb-from', from);
+          pulseClass(sheet, 'returning', 420);
+        }
       }
       kbShift = 0;
       car.style.setProperty('--kb-shift', '0px');
+      if (sheet) sheet.style.setProperty('--kb-shift', '0px');
       /* The brass bell swings when the carriage return ding sounds. */
       if (state.prefs.bellOn) setTimeout(ringKbBell, 220);
       return;
     }
-    if (k === 'backspace') kbShift = Math.max(0, kbShift - KB_SHIFT_STEP);
-    else kbShift = Math.min(KB_SHIFT_MAX, kbShift + KB_SHIFT_STEP);
+    if (k === 'backspace') kbShift = Math.min(0, kbShift + KB_SHIFT_STEP);
+    else kbShift = Math.max(-KB_SHIFT_MAX, kbShift - KB_SHIFT_STEP);
     car.classList.remove('returning');
+    if (sheet) sheet.classList.remove('returning');
     car.style.setProperty('--kb-shift', kbShift.toFixed(1) + 'px');
+    if (sheet) sheet.style.setProperty('--kb-shift', kbShift.toFixed(1) + 'px');
     pulseClass(kb, 'striking', 100);
   }
   function ringKbBell() {

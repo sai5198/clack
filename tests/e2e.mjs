@@ -74,6 +74,40 @@ test('lit keyboard, key sounds and margin bell work', async ({ page }) => {
   assert(await page.locator('#keyboard').isVisible(), 'keyboard shows');
 });
 
+test('the sheet sits in the typewriter machine and moves with the carriage', async ({ page }) => {
+  const boxes = await page.evaluate(() => {
+    const box = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top }; };
+    return { welcome: box('welcome'), kb: box('keyboard') };
+  });
+  assert(await page.locator('#welcome').isVisible(), 'welcome sheet visible');
+  assert(Math.abs(boxes.welcome.l - boxes.kb.l) < 2 && Math.abs(boxes.welcome.r - boxes.kb.r) < 2, 'welcome sheet matches the machine width');
+  assert(Math.abs(boxes.kb.t - boxes.welcome.t) < 600, 'machine sits under the welcome sheet');
+
+  await page.click('#modeGrid [data-mode="note"]');
+  const fit = await page.evaluate(() => {
+    const box = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; };
+    return { sheet: box('paper'), kb: box('keyboard') };
+  });
+  assert(Math.abs(fit.sheet.l - fit.kb.l) < 2 && Math.abs(fit.sheet.r - fit.kb.r) < 2, 'sheet matches the machine width');
+  assert(Math.abs(fit.sheet.b - fit.kb.t) <= 2, 'sheet meets the machine at the platen');
+  eq(await page.locator('#keyboard .kb-knob').count(), 2, 'two platen knobs');
+  eq(await page.locator('#keyboard .kb-brand').count(), 1, 'machine name plate');
+
+  await page.click('#editor');
+  await page.keyboard.type('hello', { delay: 15 });
+  await sleep(150);
+  const moved = await page.evaluate(() => ({
+    car: document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift'),
+    sheet: document.getElementById('paper').style.getPropertyValue('--kb-shift'),
+    x: new DOMMatrixReadOnly(getComputedStyle(document.getElementById('paper')).transform).m41
+  }));
+  assert(parseFloat(moved.car) < 0, 'carriage steps left');
+  eq(moved.sheet, moved.car, 'sheet moves with the carriage');
+  assert(moved.x < 0, 'sheet slides left on screen: ' + moved.x);
+  await page.keyboard.press('Enter');
+  eq(await page.evaluate(() => document.getElementById('paper').style.getPropertyValue('--kb-shift')), '0px', 'sheet back at the start');
+});
+
 test('all six modes, multiple drafts, switching and deleting', async ({ page }) => {
   const modes = ['story', 'script', 'journal', 'letter', 'poem', 'note'];
   for (const m of modes) await newDraft(page, m);

@@ -72,6 +72,9 @@ test('old-typewriter keyboard: keys, carriage, return, bell and sound', async ({
   eq(await page.locator('#keyboard .kb-paper').count(), 1, 'paper');
   eq(await page.locator('#kbBell').count(), 1, 'bell');
   eq(await page.locator('#keyboard .key').count(), 30, '30 keys');
+  eq(await page.locator('#keyboard .kb-knob').count(), 2, 'two platen knobs');
+  eq(await page.locator('#keyboard .kb-spool').count(), 2, 'two ribbon spools');
+  eq(await page.locator('#keyboard .kb-brand').count(), 1, 'machine name plate');
   await page.evaluate(() => {
     window.__kb = { lit: 0, striking: 0, returning: 0, ring: 0 };
     const a = document.querySelector('.key[data-key="s"]');
@@ -84,8 +87,12 @@ test('old-typewriter keyboard: keys, carriage, return, bell and sound', async ({
     new MutationObserver(() => { if (bell.classList.contains('ring')) window.__kb.ring++; }).observe(bell, { attributes: true, attributeFilter: ['class'] });
   });
   await page.keyboard.type('The old keys still sing', { delay: 15 });
-  const shifted = await page.evaluate(() => document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift'));
-  assert(parseFloat(shifted) > 40, 'carriage steps right with each key: ' + shifted);
+  const moved = await page.evaluate(() => ({
+    car: document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift'),
+    sheet: document.getElementById('paper').style.getPropertyValue('--kb-shift')
+  }));
+  assert(parseFloat(moved.car) < -20, 'carriage steps left with each key: ' + moved.car);
+  eq(moved.sheet, moved.car, 'sheet moves with the carriage');
   await page.keyboard.press('Enter');
   await sleep(260);
   let kb = await page.evaluate(() => window.__kb);
@@ -94,7 +101,8 @@ test('old-typewriter keyboard: keys, carriage, return, bell and sound', async ({
   assert(kb.returning > 0, 'carriage returns on Enter');
   assert(kb.ring > 0, 'brass bell swings with the return ding');
   const ringsAfterEnter = kb.ring;
-  eq(await page.evaluate(() => document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift')), '0px', 'carriage back at the left');
+  eq(await page.evaluate(() => document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift')), '0px', 'carriage back at the start');
+  eq(await page.evaluate(() => document.getElementById('paper').style.getPropertyValue('--kb-shift')), '0px', 'sheet back at the start');
   await page.keyboard.type(' and the carriage bell rings when the line gets long enough to reach the margin', { delay: 2 });
   await sleep(100);
   kb = await page.evaluate(() => window.__kb);

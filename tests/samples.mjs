@@ -41,7 +41,7 @@ test('typewriter sample: key motion, carriage return, bell, sounds and look', as
   });
   await page.keyboard.type('The old keys still sing', { delay: 15 });
   const shifted = await page.evaluate(() => document.getElementById('kbCarriage').style.getPropertyValue('--kb-shift'));
-  assert(parseFloat(shifted) > 40, 'carriage steps right with each key: ' + shifted);
+  assert(parseFloat(shifted) < -20, 'carriage steps left with each key: ' + shifted);
   await page.keyboard.press('Enter');
   await sleep(260);
   let kb = await page.evaluate(() => window.__kb);
