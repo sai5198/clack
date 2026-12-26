@@ -392,6 +392,7 @@
       ta.scrollTop = 0;
       state.lastLineLen = lineLengthAt(ta.value, ta.selectionStart);
       renderPagesUI();
+      Sound.feed();
       flyPageToTab(d, ejectedText);
       const paper = $('paper');
       if (paper) pulseClass(paper, 'fresh', 620);

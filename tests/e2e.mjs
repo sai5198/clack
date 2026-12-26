@@ -161,6 +161,18 @@ test('typing folds the keys away, the sheet moves up, and a full sheet pulls out
   assert(fly.frames.some((t) => /translate\(0px, -\d/.test(t || '')), 'finished sheet lifts out of the typewriter first: ' + JSON.stringify(fly.frames));
   await waitFor(async () => (await page.locator('.page-fly').count()) === 0, 2500, 'the sheet lands on the tab');
   eq(await page.textContent('#pagesTabCount'), '2', 'the flown sheet is counted');
+  assert((await page.evaluate(() => window.ClackSound.stats.feeds)) > 0, 'paper feed sound plays');
+
+  /* With sound off, the page still changes but the paper sound stays quiet. */
+  await page.click('#btnSound');
+  const feedsOff = await page.evaluate(() => window.ClackSound.stats.feeds);
+  await page.fill('#editor', lines.join('\n'));
+  await page.focus('#editor');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await waitFor(async () => (await page.locator('.page-fly').count()) === 0, 2500, 'the second sheet lands on the tab');
+  eq(await page.textContent('#pagesTabCount'), '3', 'the second flown sheet is counted');
+  eq(await page.evaluate(() => window.ClackSound.stats.feeds), feedsOff, 'no paper sound when sound is off');
 });
 
 test('all six modes, multiple drafts, switching and deleting', async ({ page }) => {

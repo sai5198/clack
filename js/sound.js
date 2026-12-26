@@ -14,7 +14,7 @@
   let volume = 0.6;
   let enabled = true;
   let bellEnabled = true;
-  const stats = { keys: 0, bells: 0, enters: 0 };
+  const stats = { keys: 0, bells: 0, enters: 0, feeds: 0 };
 
   function unlock() {
     if (!enabled) return;
@@ -146,6 +146,24 @@
     }
   }
 
+  /* Old paper feed: the finished sheet slides up out of the platen, then the new sheet rolls in. */
+  function feed() {
+    if (!enabled) return;
+    unlock();
+    if (!ctx) return;
+    const p = PROFILES[profile] || PROFILES.classic;
+    const t = ctx.currentTime + 0.001;
+    const g = p.gain * volume;
+    stats.feeds++;
+    sweep(t, 0.2, p.noise * 0.45, p.noise * 0.9, 0.16 * g);
+    for (let i = 0; i < 5; i++) {
+      const tt = t + 0.02 + i * 0.034 + Math.random() * 0.012;
+      noiseBurst(tt, p.noise * (0.5 + Math.random() * 0.4), 0.9, (0.08 + Math.random() * 0.04) * g, 0.022);
+    }
+    tone(t + 0.19, 'sine', p.thump * 0.8, 0.16 * g, 0.055, p.thump * 0.55);
+    noiseBurst(t + 0.19, p.noise * 0.32, 0.8, 0.1 * g, 0.03);
+  }
+
   function bell() {
     if (!bellEnabled) return;
     /* The visual bell swings even when the sound is muted. */
@@ -166,6 +184,7 @@
     unlock: unlock,
     key: key,
     bell: bell,
+    feed: feed,
     setProfile: function (name) { if (PROFILES[name]) profile = name; },
     getProfile: function () { return profile; },
     setVolume: function (v) { volume = Math.max(0, Math.min(1, Number(v) || 0)); },
