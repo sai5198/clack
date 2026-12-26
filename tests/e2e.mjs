@@ -108,6 +108,61 @@ test('the sheet sits in the typewriter machine and moves with the carriage', asy
   eq(await page.evaluate(() => document.getElementById('paper').style.getPropertyValue('--kb-shift')), '0px', 'sheet back at the start');
 });
 
+test('typing folds the keys away, the sheet moves up, and a full sheet pulls out', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.click('#titleInput');
+  await sleep(450);
+  const rest = await page.evaluate(() => {
+    const rect = (el) => el.getBoundingClientRect();
+    return {
+      wrap: rect(document.querySelector('.kb-keys-wrap')).height,
+      bar: rect(document.querySelector('#keyboard .kb-carriage')).height,
+      top: rect(document.getElementById('paper')).top
+    };
+  });
+  assert(rest.wrap > 60, 'keys show when not typing: ' + rest.wrap);
+  assert(!(await page.evaluate(() => document.body.classList.contains('typing'))), 'not typing yet');
+
+  await page.click('#editor');
+  await waitFor(async () => await page.evaluate(() => document.body.classList.contains('typing')), 1000, 'typing mode');
+  await sleep(500);
+  const typing = await page.evaluate(() => {
+    const rect = (el) => el.getBoundingClientRect();
+    return {
+      wrap: rect(document.querySelector('.kb-keys-wrap')).height,
+      bar: rect(document.querySelector('#keyboard .kb-carriage')).height,
+      top: rect(document.getElementById('paper')).top
+    };
+  });
+  assert(typing.wrap < 2, 'keys fold away while typing: ' + typing.wrap);
+  assert(typing.bar > 20, 'carriage bar stays while typing: ' + typing.bar);
+  assert(typing.top < rest.top - 4, 'sheet moves up while typing: ' + typing.top + ' vs ' + rest.top);
+
+  const cap = await page.evaluate(() => {
+    const ta = document.getElementById('editor');
+    return Math.floor(ta.clientHeight / parseFloat(getComputedStyle(ta).lineHeight));
+  });
+  const lines = [];
+  for (let i = 1; i <= cap; i++) lines.push('Bar sheet line ' + i);
+  await page.fill('#editor', lines.join('\n'));
+  await page.focus('#editor');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.page-fly', { timeout: 1500 });
+  const fly = await page.evaluate(() => {
+    const el = document.querySelector('.page-fly');
+    const anims = el && el.getAnimations ? el.getAnimations() : [];
+    return {
+      frames: anims.length ? anims[0].effect.getKeyframes().map((k) => k.transform) : [],
+      fresh: document.getElementById('paper').classList.contains('fresh')
+    };
+  });
+  assert(fly.fresh, 'the new sheet feeds in');
+  assert(fly.frames.some((t) => /translate\(0px, -\d/.test(t || '')), 'finished sheet lifts out of the typewriter first: ' + JSON.stringify(fly.frames));
+  await waitFor(async () => (await page.locator('.page-fly').count()) === 0, 2500, 'the sheet lands on the tab');
+  eq(await page.textContent('#pagesTabCount'), '2', 'the flown sheet is counted');
+});
+
 test('all six modes, multiple drafts, switching and deleting', async ({ page }) => {
   const modes = ['story', 'script', 'journal', 'letter', 'poem', 'note'];
   for (const m of modes) await newDraft(page, m);
@@ -731,7 +786,7 @@ test('phone: the welcome machine fits on screen without scrolling', async ({ pag
 test('phone: buttons are at least 44px and the editor text is 16px', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.click('#modeGrid [data-mode="story"]');
-  await page.fill('#editor', 'Tap test');
+  await page.fill('#editor', Array.from({ length: 20 }, (_, i) => 'Tap test line ' + i).join('\n'));
   const tooSmall = (sel) => page.evaluate((s) => {
     const out = [];
     for (const el of document.querySelectorAll(s)) {
@@ -745,7 +800,7 @@ test('phone: buttons are at least 44px and the editor text is 16px', async ({ pa
   }, sel);
   eq(await page.evaluate(() => getComputedStyle(document.getElementById('editor')).fontSize), '16px', 'editor text is 16px');
   eq(await tooSmall('.paper-foot button, .chapter-bar button'), [], 'sheet buttons are 44px');
-  eq(await tooSmall('#btnSidebar, #btnMore, #goalChip'), [], 'top bar buttons are 44px');
+  eq(await tooSmall('#btnSidebar, #btnMore, #goalChip, #pagesTab'), [], 'top bar buttons are 44px');
   await page.click('#btnMore');
   eq(await tooSmall('#topActions button:not([hidden])'), [], 'More menu items are 44px');
   const bar = await page.locator('.topbar').boundingBox();
@@ -890,6 +945,43 @@ test('pages: a full sheet flies to the side tab and a new sheet feeds in', async
   await page.click('#pagesTab');
   await page.locator('#pagesList .page-item').nth(0).click();
   eq(await page.inputValue('#editor'), many.slice(0, cap).join('\n'), 'the first sheet is there after reload');
+});
+
+test('pages: editing an earlier page keeps every word', async ({ page }) => {
+  await page.click('#modeGrid [data-mode="note"]');
+  await page.fill('#titleInput', 'Earlier page edit');
+  const cap = await page.evaluate(() => {
+    const ta = document.getElementById('editor');
+    return Math.floor(ta.clientHeight / parseFloat(getComputedStyle(ta).lineHeight));
+  });
+  const lines = [];
+  for (let i = 1; i <= cap * 3; i++) lines.push('Line ' + i);
+  await page.fill('#editor', lines.join('\n'));
+  await waitFor(async () => parseInt(await page.textContent('#pagesTabCount'), 10) >= 3, 2500, 'three pages');
+  await sleep(450);
+
+  await page.click('#pagesTab');
+  await page.locator('#pagesList .page-item').nth(0).click();
+  const firstPage = lines.slice(0, cap).join('\n');
+  eq(await page.inputValue('#editor'), firstPage, 'first page in machine');
+
+  const extra = [];
+  for (let i = 1; i <= cap + 2; i++) extra.push('Extra ' + i);
+  await page.fill('#editor', firstPage + '\n' + extra.join('\n'));
+  await waitFor(async () => (await page.locator('.page-fly').count()) === 0, 3000, 'fly done').catch(() => {});
+  await sleep(500);
+
+  const expected = [...lines.slice(0, cap), ...extra, ...lines.slice(cap)].join('\n');
+  const saved = (await storedDrafts(page))[0];
+  eq(saved.content, expected, 'all words kept, none doubled');
+  assert(parseInt(await page.textContent('#pagesTabCount'), 10) >= 3, 'still has pages');
+
+  /* More typing goes after the new lines, before the old next page. */
+  await page.keyboard.type(' ADDED');
+  await sleep(600);
+  const typed = (await storedDrafts(page))[0];
+  const after = [...lines.slice(0, cap), ...extra.slice(0, -1), extra[extra.length - 1] + ' ADDED', ...lines.slice(cap)].join('\n');
+  eq(typed.content, after, 'typing goes on after the new words');
 });
 
 test('phone: the pages tab and page list work on a small screen', async ({ page }) => {

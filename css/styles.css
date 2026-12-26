@@ -74,6 +74,7 @@ body[data-theme="night"] .draft-item .di-meta, body[data-theme="night"] .draft-i
 .desk {
   position: relative; padding: 22px 50px 28px 20px; overflow-y: auto; overflow-x: hidden;
   background: radial-gradient(120% 85% at 50% 0%, #f2ebdd 0%, #e8dfce 55%, #d7cbb4 100%);
+  transition: padding-top .32s ease;
 }
 body[data-theme="night"] .desk { background: radial-gradient(120% 85% at 50% 0%, #1c1814 0%, #13100e 60%, #0d0b09 100%); }
 .machine { width: min(760px, 100%); margin: 0 auto; position: relative; container-type: inline-size; }
@@ -234,9 +235,18 @@ body[data-theme="night"] .mini { background: #2b251f; border-color: rgba(255,255
   100% { transform: translateX(0px); }
 }
 .kb-brand { margin-top: 6px; text-align: center; font-size: 10px; font-weight: 700; letter-spacing: .42em; text-transform: uppercase; color: #c8a568; opacity: .72; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
+/* While typing, the keys fold away and only the carriage bar stays. The sheet moves up. */
+.kb-keys-wrap { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .32s cubic-bezier(.3, .8, .4, 1), opacity .22s ease; }
+.kb-keys-inner { overflow: hidden; min-height: 0; }
+body.typing .kb-keys-wrap { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+body.typing .kb-carriage { margin-bottom: 0; }
+body.typing .keyboard { padding-bottom: 8px; }
+body.typing .desk { padding-top: 8px; }
 body[data-theme="night"] .keyboard { background: linear-gradient(180deg, #211b16, #0f0c0a 55%, #090706); }
 @media (max-width: 600px) {
   .desk { padding: 12px 10px 18px; }
+  body.typing .desk { padding-top: 4px; }
+  body.typing .keyboard { padding-bottom: 6px; }
   .welcome { padding: 14px 14px; min-height: 0; }
   .welcome-icon { font-size: 14px; line-height: 1; }
   .welcome-card h1 { font-size: clamp(18px, 5.5vw, 20px); line-height: 1.25; margin: 2px 0 6px; }
@@ -282,7 +292,7 @@ body[data-theme="night"] .keyboard { background: linear-gradient(180deg, #211b16
   .kb-row-3 { padding-left: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .key, .kb-carriage-move, .paper { transition: none; }
+  .key, .kb-carriage-move, .paper, .desk, .kb-keys-wrap { transition: none; }
   .kb-bell.ring, .kb-carriage.returning .kb-carriage-move, .paper.returning, .keyboard.striking .kb-paper, .keyboard.striking .kb-guide i { animation: none; }
 }
 
@@ -328,9 +338,11 @@ body[data-theme="night"] .page-item { background: #2b251f; border-color: rgba(25
 .page-num { display: block; font-size: 12px; font-weight: 700; }
 .page-snippet { display: block; font-size: 11px; color: #6f604e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-theme="night"] .page-snippet { color: #a39580; }
-.paper.fresh { animation: paper-feed .38s cubic-bezier(.3, .8, .4, 1); }
+/* A new sheet rolls up from the platen behind the carriage bar. */
+.paper.fresh { animation: paper-feed .46s cubic-bezier(.25, .8, .35, 1); }
 @keyframes paper-feed {
-  0% { transform: translateY(-16px); opacity: .35; }
+  0% { transform: translateY(30px); opacity: .25; }
+  60% { opacity: 1; }
   100% { transform: translateY(0); opacity: 1; }
 }
 .page-fly {
@@ -342,7 +354,7 @@ body[data-theme="night"] .page-snippet { color: #a39580; }
 .page-fly .fly-body { padding: 10px 28px; font-family: 'Courier New', Courier, monospace; font-size: 13px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; overflow: hidden; }
 @media (max-width: 960px) {
   .paper { --page-lines: 15; }
-  .pages-tab { right: 0; width: 34px; padding: 8px 2px; }
+  .pages-tab { right: 0; min-width: 44px; width: 44px; min-height: 44px; padding: 8px 4px; }
   .pages-drawer { right: 0; top: calc(var(--topbar-h) + 8px); width: min(240px, 78vw); }
 }
 @media (max-width: 600px) {

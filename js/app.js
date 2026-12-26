@@ -339,12 +339,33 @@
     ta.value = state.pages[state.pageIndex].text;
     ta.scrollTop = 0;
   }
+  /* Start of a page in the full draft text. */
+  function pageStartOffset(pages, index) {
+    let off = 0;
+    for (let i = 0; i < index; i++) off += pages[i].text.length + pages[i].sep.length;
+    return off;
+  }
+  /* Find the page and the place in it for an absolute caret position. */
+  function caretSpot(pages, abs) {
+    let off = 0;
+    for (let i = 0; i < pages.length; i++) {
+      const len = pages[i].text.length;
+      if (abs <= off + len || i === pages.length - 1) {
+        return { index: i, pos: Math.max(0, Math.min(len, abs - off)) };
+      }
+      off += len + pages[i].sep.length;
+    }
+    const last = pages[pages.length - 1];
+    return { index: pages.length - 1, pos: last.text.length };
+  }
   /* After a keystroke: keep the text on the sheet, or move full sheets to the stack. */
   function applyPageEdit(d, ta) {
     if (!state.pages.length) { state.pages = [{ text: '', sep: '' }]; state.pageIndex = 0; }
     let idx = Math.max(0, Math.min(state.pageIndex, state.pages.length - 1));
     state.pages[idx].text = ta.value;
-    const caretAtEnd = ta.selectionStart >= ta.value.length;
+    const sel = Number.isFinite(ta.selectionStart) ? ta.selectionStart : ta.value.length;
+    /* The caret keeps its place in the text even when many sheets move forward. */
+    const caretAbs = pageStartOffset(state.pages, idx) + sel;
     let ejectedText = null;
     let guard = 0;
     while (guard++ < 500 && !pageFits(ta, state.pages[idx].text)) {
@@ -360,21 +381,20 @@
       state.pages[idx] = done;
       state.pages[idx + 1] = nextPage;
       idx += 1;
-      state.pageIndex = idx;
       if (ejectedText === null) ejectedText = done;
     }
-    const cur = state.pages[idx] || { text: '', sep: '' };
     setCurrentText(d, pagesFullText(state.pages));
     if (ejectedText !== null) {
-      ta.value = cur.text;
-      const pos = caretAtEnd ? cur.text.length : 0;
-      try { ta.setSelectionRange(pos, pos); } catch (e) {}
+      const spot = caretSpot(state.pages, caretAbs);
+      state.pageIndex = spot.index;
+      ta.value = state.pages[spot.index].text;
+      try { ta.setSelectionRange(spot.pos, spot.pos); } catch (e) {}
       ta.scrollTop = 0;
       state.lastLineLen = lineLengthAt(ta.value, ta.selectionStart);
       renderPagesUI();
       flyPageToTab(d, ejectedText);
       const paper = $('paper');
-      if (paper) pulseClass(paper, 'fresh', 420);
+      if (paper) pulseClass(paper, 'fresh', 620);
     }
   }
   function pageSnippet(text) {
@@ -460,15 +480,18 @@
       pulseClass(tab, 'bump', 460);
     };
     if (fly.animate) {
+      /* Like an old typewriter: pull the sheet straight up out of the platen first, then send it to the tab. */
       const anim = fly.animate([
         { transform: 'translate(0px, 0px) scale(1) rotate(0deg)', opacity: 1 },
-        { offset: 0.18, transform: 'translate(0px, -26px) scale(1.01) rotate(-1.2deg)', opacity: 1 },
+        { offset: 0.2, transform: 'translate(0px, -24px) scale(1.01) rotate(-1.4deg)', opacity: 1 },
+        { offset: 0.46, transform: 'translate(0px, -58px) scale(.99) rotate(-2.2deg)', opacity: 1 },
+        { offset: 0.6, transform: 'translate(8px, -64px) scale(.97) rotate(.5deg)', opacity: 1 },
         { transform: 'translate(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px) scale(' + scale.toFixed(3) + ') rotate(7deg)', opacity: 0 }
-      ], { duration: 720, easing: 'cubic-bezier(.45, .05, .25, 1)', fill: 'forwards' });
+      ], { duration: 900, easing: 'cubic-bezier(.4, .05, .25, 1)', fill: 'forwards' });
       anim.onfinish = finish;
       anim.oncancel = finish;
     }
-    setTimeout(finish, 1100);
+    setTimeout(finish, 1300);
   }
 
   function renderSearchResults() {
@@ -1186,6 +1209,9 @@
     $('titleInput').addEventListener('input', onTitleInput);
     $('editor').addEventListener('input', onEditorInput);
     $('editor').addEventListener('keydown', onEditorKeyDown);
+    /* While the caret is in the editor, the keys fold away and only the carriage bar stays. */
+    $('editor').addEventListener('focus', function () { document.body.classList.add('typing'); });
+    $('editor').addEventListener('blur', function () { document.body.classList.remove('typing'); });
 
     $('goalChip').addEventListener('click', editGoal);
     $('btnFocus').addEventListener('click', function () { setPref('focus', !state.prefs.focus); });
